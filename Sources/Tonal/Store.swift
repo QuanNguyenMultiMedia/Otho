@@ -161,6 +161,7 @@ final class Store: ObservableObject {
                 routeStartedAt = Date()
                 let ms = Int(Date().timeIntervalSince(began) * 1000)
                 if ms > 1000 { Log.warn("engine start took \(ms) ms (coreaudiod slow)") }
+                if !engine.isRunning { scheduleRetry() }
                 applyEQ()
                 for (key, value) in appVolumes { engine.setGain(Float(value), for: key) }
                 error = engine.lastError
@@ -177,7 +178,8 @@ final class Store: ObservableObject {
         logDiagnostics()
         guard !faulted, !rebuilding else { return }
         if !engine.isRunning {
-            Log.warn("engine not running; rebuilding")
+            guard Date() >= retryAt else { return }
+            Log.warn("engine not running; rebuilding (attempt \(routeFailures + 1))")
             rebuild()
         } else if let reason = engine.rebuildReason(groups: customGroups) {
             // An app launch spawns its audio processes over a few seconds; wait until the set holds still for a
@@ -194,6 +196,37 @@ final class Store: ObservableObject {
     private var lastCallbacks = 0
     private var recentFaults: [Date] = []
     private var pendingSignature: [String: Set<AudioObjectID>] = [:]
+    /// Routes that failed to start or never delivered audio, in a row; reset by the first healthy second.
+    private var routeFailures = 0
+    private var retryAt = Date.distantPast
+
+    /// Wait before the next attempt: 2, 4, 8, 16, then 30 s. Right after login coreaudiod can take ~90 s before a
+    /// new route's IOProc fires; retrying every tick never gives it the chance and keeps the audio cutting out.
+    nonisolated static func retryDelay(failures: Int) -> TimeInterval {
+        min(2 * pow(2, Double(max(failures - 1, 0))), 30)
+    }
+
+    private func scheduleRetry() {
+        routeFailures += 1
+        let delay = Self.retryDelay(failures: routeFailures)
+        retryAt = Date().addingTimeInterval(delay)
+        Log.warn("route down; apps play directly, retrying in \(Int(delay)) s")
+    }
+
+    /// Fails open: a route whose IOProc never runs still mutes every tapped app, so it is torn down and apps play
+    /// to the device directly (without EQ) until the retry lands.
+    private func dropStalledRoute() {
+        rebuilding = true
+        scheduleRetry()
+        engineQueue.async { [weak self, engine] in
+            engine.stop()
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                rebuilding = false
+                if rebuildPending { rebuildPending = false; rebuild() }
+            }
+        }
+    }
 
     /// Reads the audio thread's counters once a second, logs anything abnormal, latches faults.
     private func logDiagnostics() {
@@ -204,10 +237,11 @@ final class Store: ObservableObject {
         // A route can start without its IOProc ever firing (seen after coreaudiod stalls): that is silence too.
         if engine.isRunning && callbacks == 0 && (lastCallbacks > 0 || Date().timeIntervalSince(routeStartedAt) > 2) {
             lastCallbacks = 0
-            Log.warn("audio thread stalled: 0 callbacks in the last second; rebuilding")
-            rebuild()
+            Log.warn("audio thread stalled: 0 callbacks in the last second")
+            dropStalledRoute()
             return
         }
+        if callbacks > 0 { routeFailures = 0 }
         lastCallbacks = callbacks
         if clips > 0 { Log.warn("limiter engaged on \(clips) samples, peak \(String(format: "%.2f", peak))") }
         if short > 0 { Log.warn("\(short) tap buffers shorter than the output buffer (drift or underrun)") }
