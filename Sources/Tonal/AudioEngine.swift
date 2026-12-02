@@ -9,27 +9,63 @@ import Foundation
 /// with per-app gain, runs the EQ, and writes to the real output device.
 /// Mutated only on Store.engineQueue while a rebuild is in flight; the main thread reads it only between rebuilds.
 final class AudioEngine: @unchecked Sendable {
-    let dsp = DSP()
+    /// One live graph: taps, aggregate, IOProc and the DSP that renders it. Each rebuild makes a new one.
+    private final class Route {
+        let dsp: DSP
+        var taps: [AudioObjectID] = []
+        var aggregate = AudioObjectID(kAudioObjectUnknown)
+        var procID: AudioDeviceIOProcID?
+        init(dsp: DSP) { self.dsp = dsp }
+
+        /// Ramps to silence (≤ 250 ms), then destroys the IOProc, aggregate and taps. Tapped apps unmute after this,
+        /// so it only runs once another route has taken over or Tonal is meant to step aside.
+        func teardown() {
+            if procID != nil {
+                dsp.fadeTarget = 0
+                let deadline = Date().addingTimeInterval(0.25)
+                while dsp.level > 0.001, Date() < deadline { usleep(5000) }
+            }
+            if let procID, aggregate != kAudioObjectUnknown {
+                AudioDeviceStop(aggregate, procID)
+                AudioDeviceDestroyIOProcID(aggregate, procID)
+            }
+            procID = nil
+            if aggregate != kAudioObjectUnknown { AudioHardwareDestroyAggregateDevice(aggregate) }
+            aggregate = AudioObjectID(kAudioObjectUnknown)
+            taps.forEach { AudioHardwareDestroyProcessTap($0) }
+            taps = []
+        }
+    }
+
+    /// The live route's DSP (the last one when no route is up). Swapped on the engine queue at the end of a rebuild.
+    private(set) var dsp = DSP()
+    private var route: Route?
     private(set) var sampleRate: Double = 48000
     private(set) var lastError: String? {
         didSet { if let lastError, lastError != oldValue { Log.error("engine: \(lastError)") } }
     }
 
-    private var taps: [AudioObjectID] = []
-    private var aggregate = AudioObjectID(kAudioObjectUnknown)
-    private var procID: AudioDeviceIOProcID?
     private var tappedGroups: [String: Set<AudioObjectID>] = [:]
     private let ioQueue = DispatchQueue(label: "tonal.io", qos: .userInteractive)
 
     var onRebuild: (() -> Void)?
 
+    /// Make-before-break: the new route starts while the old one still holds its taps, and the old one fades out only
+    /// once the new one renders. Tearing down first lets every app play straight to the device, unfiltered, for the
+    /// ~300 ms coreaudiod takes to build a route.
     /// - Parameter groups: app key → its process objects, for apps whose volume isn't 100%.
     /// - Parameter gains: app key → linear gain.
-    func start(groups: [String: [AudioObjectID]], gains: [String: Float]) {
-        stop()
+    func start(groups: [String: [AudioObjectID]], gains: [String: Float], preset: Preset, enabled: Bool, master: Float) {
+        let old = route
+        func fail(_ message: String, _ new: Route) {
+            lastError = message
+            new.teardown()
+            stop()
+        }
         let output = CA.defaultOutputDevice
         guard output != kAudioObjectUnknown, let outputUID = CA.getString(output, kAudioDevicePropertyDeviceUID) else {
             lastError = "No output device"
+            stop()
             return
         }
         let me = CA.processObject(for: getpid())
@@ -38,9 +74,13 @@ final class AudioEngine: @unchecked Sendable {
         if let me { excluded.append(me) }
         // Tonal processes what plays on the default output only. A process playing to another device is left alone:
         // that includes eqMac/Loopback-style apps replaying our own output to the real device, which would feed back.
-        elsewhere = Self.processesPlayingElsewhere(than: output)
-        excluded += elsewhere
+        let elsewhereNow = Self.processesPlayingElsewhere(than: output)
+        excluded += elsewhereNow
 
+        let new = Route(dsp: DSP())
+        let dsp = new.dsp
+        dsp.enabled = enabled
+        dsp.master = master
         var tapUUIDs: [String] = []
         func makeTap(_ desc: CATapDescription) -> Bool {
             desc.uuid = UUID()
@@ -50,22 +90,20 @@ final class AudioEngine: @unchecked Sendable {
             var tap = AudioObjectID(kAudioObjectUnknown)
             let status = AudioHardwareCreateProcessTap(desc, &tap)
             guard status == noErr else {
-                lastError = "Audio capture is off. Allow Tonal in System Settings › Privacy & Security › Screen & System Audio Recording. (\(status))"
+                fail("Audio capture is off. Allow Tonal in System Settings › Privacy & Security › Screen & System Audio Recording. (\(status))", new)
                 return false
             }
-            taps.append(tap)
+            new.taps.append(tap)
             tapUUIDs.append(desc.uuid.uuidString)
             return true
         }
 
-        guard makeTap(CATapDescription(stereoGlobalTapButExcludeProcesses: excluded)) else { stop(); return }
+        guard makeTap(CATapDescription(stereoGlobalTapButExcludeProcesses: excluded)) else { return }
         dsp.gains[0] = 1
         for (i, key) in ordered.enumerated() {
-            guard makeTap(CATapDescription(stereoMixdownOfProcesses: groups[key] ?? [])) else { stop(); return }
+            guard makeTap(CATapDescription(stereoMixdownOfProcesses: groups[key] ?? [])) else { return }
             dsp.gains[i + 1] = gains[key] ?? 1
         }
-        tappedGroups = Dictionary(uniqueKeysWithValues: ordered.map { ($0, Set(groups[$0] ?? [])) })
-        tapKeys = Array(ordered)
 
         let description: [String: Any] = [
             kAudioAggregateDeviceNameKey: "Tonal",
@@ -81,27 +119,41 @@ final class AudioEngine: @unchecked Sendable {
         ]
         var agg = AudioObjectID(kAudioObjectUnknown)
         guard AudioHardwareCreateAggregateDevice(description as CFDictionary, &agg) == noErr else {
-            lastError = "Could not create the output route"
-            stop(); return
+            fail("Could not create the output route", new); return
         }
-        aggregate = agg
-        sampleRate = CA.get(agg, kAudioDevicePropertyNominalSampleRate, default: Float64(48000))
+        new.aggregate = agg
+        let rate = CA.get(agg, kAudioDevicePropertyNominalSampleRate, default: Float64(48000))
         dsp.tapCount = tapUUIDs.count
-        dsp.setSampleRate(sampleRate)
+        dsp.setSampleRate(rate)
+        // EQ is in place before the first sample, so the new route is never heard unfiltered.
+        dsp.load(preamp: preset.preamp, bands: preset.bands, sampleRate: rate)
         dsp.resetForStart()
 
-        let dsp = self.dsp
         let tapCount = tapUUIDs.count
         var proc: AudioDeviceIOProcID?
         let status = AudioDeviceCreateIOProcIDWithBlock(&proc, agg, ioQueue) { _, input, _, output, _ in
             Self.render(dsp: dsp, tapCount: tapCount, input: input, output: output)
         }
-        guard status == noErr, let proc else { lastError = "Could not open the output route"; stop(); return }
-        procID = proc
-        guard AudioDeviceStart(agg, proc) == noErr else { lastError = "Could not start audio"; stop(); return }
+        guard status == noErr, let proc else { fail("Could not open the output route", new); return }
+        new.procID = proc
+        guard AudioDeviceStart(agg, proc) == noErr else { fail("Could not start audio", new); return }
+
+        // Hand over once the new route renders: it ramps in while the old one ramps out (~30 ms crossfade). If it
+        // hasn't rendered within a second the old one goes anyway; the stall check then deals with the new one.
+        if let old {
+            let deadline = Date().addingTimeInterval(1)
+            while dsp.callbacks == 0, Date() < deadline { usleep(2000) }
+            old.teardown()
+        }
+        route = new
+        self.dsp = dsp
+        sampleRate = rate
+        elsewhere = elsewhereNow
+        tappedGroups = Dictionary(uniqueKeysWithValues: ordered.map { ($0, Set(groups[$0] ?? [])) })
+        tapKeys = Array(ordered)
         lastError = nil
         let outName = CA.getString(output, kAudioObjectPropertyName) ?? outputUID
-        Log.info("engine started: output='\(outName)' sampleRate=\(sampleRate) taps=\(tapUUIDs.count) " +
+        Log.info("engine \(old == nil ? "started" : "swapped"): output='\(outName)' sampleRate=\(rate) taps=\(tapCount) " +
                  "ownTaps=\(Array(ordered)) gains=\(ordered.map { gains[$0] ?? 1 }) excludedProcs=\(excluded.count)")
         CA.listen(agg, kAudioDeviceProcessorOverload) { Log.warn("engine: IO overload on aggregate (audio thread missed a deadline)") }
         onRebuild?()
@@ -109,7 +161,8 @@ final class AudioEngine: @unchecked Sendable {
 
     private(set) var tapKeys: [String] = []
 
-    var isRunning: Bool { procID != nil }
+    var isRunning: Bool { route?.procID != nil }
+    private var aggregate: AudioObjectID { route?.aggregate ?? AudioObjectID(kAudioObjectUnknown) }
 
     /// Processes whose output goes to some device other than `output`.
     private static func processesPlayingElsewhere(than output: AudioObjectID) -> Set<AudioObjectID> {
@@ -152,26 +205,14 @@ final class AudioEngine: @unchecked Sendable {
         dsp.gains[i + 1] = gain
     }
 
+    /// Steps aside entirely: apps play to the device directly.
     func stop() {
-        if procID != nil || !taps.isEmpty { Log.info("engine stopping: fading out (level=\(dsp.level))") }
-        // Ramp our output to silence before the taps go away; then apps return to the device directly.
-        if procID != nil {
-            dsp.fadeTarget = 0
-            let deadline = Date().addingTimeInterval(0.25)
-            while dsp.level > 0.001, Date() < deadline { usleep(5000) }
-        }
-        if let procID, aggregate != kAudioObjectUnknown {
-            AudioDeviceStop(aggregate, procID)
-            AudioDeviceDestroyIOProcID(aggregate, procID)
-        }
-        procID = nil
-        if aggregate != kAudioObjectUnknown { AudioHardwareDestroyAggregateDevice(aggregate) }
-        aggregate = AudioObjectID(kAudioObjectUnknown)
-        taps.forEach { AudioHardwareDestroyProcessTap($0) }
-        taps = []
+        guard let route else { return }
+        Log.info("engine stopping: fading out (level=\(route.dsp.level))")
+        route.teardown()
+        self.route = nil
         tappedGroups = [:]
         tapKeys = []
-        dsp.tapCount = 0
     }
 
     private static func render(dsp: DSP, tapCount: Int,

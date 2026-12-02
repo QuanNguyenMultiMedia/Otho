@@ -152,9 +152,10 @@ final class Store: ObservableObject {
         guard !rebuilding else { rebuildPending = true; return }
         rebuilding = true
         let engine = engine, groups = customGroups, gains = appVolumes.mapValues { Float($0) }
+        let preset = preset, enabled = enabled, master = Float(master)
         let began = Date()
         engineQueue.async { [weak self] in
-            engine.start(groups: groups, gains: gains)
+            engine.start(groups: groups, gains: gains, preset: preset, enabled: enabled, master: master)
             DispatchQueue.main.async { [weak self] in
                 guard let self else { return }
                 rebuilding = false
@@ -162,6 +163,9 @@ final class Store: ObservableObject {
                 let ms = Int(Date().timeIntervalSince(began) * 1000)
                 if ms > 1000 { Log.warn("engine start took \(ms) ms (coreaudiod slow)") }
                 if !engine.isRunning { scheduleRetry() }
+                // The route's DSP was configured when the rebuild began; catch up with anything changed since.
+                engine.dsp.enabled = enabled
+                engine.dsp.master = Float(master)
                 applyEQ()
                 for (key, value) in appVolumes { engine.setGain(Float(value), for: key) }
                 error = engine.lastError
