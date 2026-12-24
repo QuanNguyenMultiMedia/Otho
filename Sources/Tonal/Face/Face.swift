@@ -5,20 +5,21 @@ struct Face: View, Animatable {
     /// Its height at the top of a panel.
     static let size: CGFloat = 80
 
-    let skin: Color
     let ground: Color
     /// 0 with the earbud out, 1 with it in. In between it slides through the edge of the head.
     private var worn: Double
+    /// 0 out of the sound, 1 in it.
+    private var lit: Double
 
-    init(wearing: Bool, skin: Color, ground: Color) {
-        self.skin = skin
+    init(wearing: Bool, isHeard: Bool, ground: Color) {
         self.ground = ground
         worn = wearing ? 1 : 0
+        lit = isHeard ? 1 : 0
     }
 
-    nonisolated var animatableData: Double {
-        get { worn }
-        set { worn = newValue }
+    nonisolated var animatableData: AnimatablePair<Double, Double> {
+        get { .init(worn, lit) }
+        set { (worn, lit) = (newValue.first, newValue.second) }
     }
 
     var body: some View {
@@ -27,7 +28,7 @@ struct Face: View, Animatable {
             let scale = min(size.width / 432, size.height / 412)
             ctx.translateBy(x: size.width / 2 - 11 * scale, y: size.height / 2)
             ctx.scaleBy(x: scale, y: scale)
-            ctx.fill(Self.head, with: .color(skin))
+            ctx.fill(Self.head, with: .color(Color.off.mix(with: .signal, by: min(max(lit, 0), 1))))
             if worn > 0 {
                 ctx.fill(Self.bud.applying(.init(translationX: (worn - 1) * 230, y: (worn - 1) * 110)), with: .color(ground))
             }

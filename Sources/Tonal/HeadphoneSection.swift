@@ -11,7 +11,7 @@ struct HeadphoneSection: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            TextField("Model", text: $query, prompt: Text("Model").foregroundStyle(Color.soft)).font(.otho(.lead)).ruled(.ink)
+            TextField("Model", text: $query.animation(Motion.reveal), prompt: Text("Model").foregroundStyle(Color.soft)).font(.otho(.lead)).ruled(.ink)
                 .focused($focused)
                 .padding(.bottom, Look.near)
             if let failure = catalog.failure {
@@ -36,8 +36,9 @@ struct HeadphoneSection: View {
                     }
                     .buttonStyle(Press())
                     .disabled(picking != nil)
+                    .transition(Motion.opening)
                 }
-                if found.isEmpty, !query.isEmpty { Text("No matches").foregroundStyle(Color.soft).padding(.vertical, Look.tight) }
+                if found.isEmpty, !query.isEmpty { Text("No matches").foregroundStyle(Color.soft).padding(.vertical, Look.tight).transition(Motion.opening) }
             } else {
                 ProgressView().controlSize(.small)
             }
@@ -51,11 +52,10 @@ struct HeadphoneSection: View {
             .padding(.top, Look.near)
         }
         .task {
-            // The output is often named after the headphones: start from there.
-            if query.isEmpty { query = store.outputName }
             focused = true
             await catalog.load()
-            if let list = catalog.catalog, query == store.outputName, list.search(query, limit: 1).isEmpty { query = "" }
+            // The output is often named after the headphones: start from there when it is.
+            if query.isEmpty, catalog.catalog?.search(store.outputName, limit: 1).isEmpty == false { withAnimation(Motion.reveal) { query = store.outputName } }
         }
     }
 }
@@ -69,10 +69,10 @@ struct TastingView: View {
     var body: some View {
         VStack(spacing: 0) {
             HStack(spacing: Look.apart * 0.75) {
-                Face(wearing: true, skin: .signal, ground: .ground).frame(height: Face.size).accessibilityHidden(true)
+                Face(wearing: true, isHeard: true, ground: .ground).frame(height: Face.size).nods(at: test).accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: Look.tight) {
-                    Text(TasteTest.regions[min(test.region, TasteTest.regions.count - 1)].name).font(.otho(.display, bold: true))
-                    Text("\(test.region + 1) of \(TasteTest.regions.count)").foregroundStyle(Color.soft)
+                    Text(TasteTest.regions[min(test.region, TasteTest.regions.count - 1)].name).font(.otho(.display, bold: true)).turns(with: test.region)
+                    Text("\(test.region + 1) of \(TasteTest.regions.count)").foregroundStyle(Color.soft).rolls(with: test.region)
                 }
                 Spacer(minLength: 0)
             }
@@ -85,12 +85,14 @@ struct TastingView: View {
                 Button("Cancel") { store.listening = .normal }.buttonStyle(Word(quiet: true))
                 Spacer()
                 Button("Same") { store.answer(nil) }
-                Button(side == .a ? "Prefer A" : "Prefer B") { store.answer(side) }.buttonStyle(Word(chosen: true))
+                Button(side == .a ? "Prefer A" : "Prefer B") { store.answer(side) }.buttonStyle(Word(chosen: true)).contentTransition(.opacity)
             }
             .buttonStyle(Word())
             .padding(.top, Look.apart)
         }
         .padding(.horizontal, Look.inset)
+        .background(Color.ground)
+        .animation(Motion.quick, value: side)
     }
 
     private func choice(_ name: String, _ s: TasteTest.Side) -> some View {

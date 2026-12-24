@@ -1,4 +1,4 @@
-import Foundation
+import SwiftUI
 import TonalCore
 
 /// Downloads AutoEQ's model list once, keeps it on disk and refreshes it monthly. Only a picked model's profile
@@ -20,19 +20,21 @@ final class CatalogLoader: ObservableObject {
         failure = nil
         let saved = try? String(contentsOf: Self.file, encoding: .utf8)
         let written = (try? FileManager.default.attributesOfItem(atPath: Self.file.path)[.modificationDate]) as? Date
-        if let saved, let written, Date().timeIntervalSince(written) < Self.maxAge { catalog = await Self.parse(saved); return }
+        if let saved, let written, Date().timeIntervalSince(written) < Self.maxAge { show(await Self.parse(saved)); return }
         do {
             let text = try await Self.fetch(HeadphoneCatalog.indexURL)
             let parsed = await Self.parse(text)
             guard !parsed.headphones.isEmpty else { throw URLError(.cannotParseResponse) }
             try? FileManager.default.createDirectory(at: Self.file.deletingLastPathComponent(), withIntermediateDirectories: true)
             try? text.write(to: Self.file, atomically: true, encoding: .utf8)
-            catalog = parsed
+            show(parsed)
         } catch {
             // An old list beats none.
-            if let saved { catalog = await Self.parse(saved) } else { failure = error.localizedDescription }
+            if let saved { show(await Self.parse(saved)) } else { withAnimation(Motion.reveal) { failure = error.localizedDescription } }
         }
     }
+
+    private func show(_ list: HeadphoneCatalog) { withAnimation(Motion.reveal) { catalog = list } }
 
     func profile(for headphone: Headphone) async throws -> Preset {
         guard let url = headphone.profileURL else { throw URLError(.badURL) }

@@ -68,7 +68,6 @@ struct CurvePlot: View, Animatable {
     var curves: Samples
     let axis: Axis
     let labels: Font
-    let hasFoundation: Bool, isSplit: Bool, isFoundationSplit: Bool
 
     init(tone: [Band], foundation: [Band] = [], axis: Axis, range: Double, isHeard: Bool, labels: Font) {
         let places = (0..<Self.count).map { axis.unbound(axis.width * CGFloat($0) / CGFloat(Self.count - 1)) }
@@ -79,9 +78,6 @@ struct CurvePlot: View, Animatable {
         curves = Samples(values: levels(tone, .left) + levels(tone, .right) + levels(foundation, .left) + levels(foundation, .right) + [range, isHeard ? 1 : 0])
         self.axis = axis
         self.labels = labels
-        hasFoundation = !foundation.isEmpty
-        isSplit = Curve.isSplit(tone)
-        isFoundationSplit = Curve.isSplit(foundation)
     }
 
     /// Decibels from the middle to the top that show these bands whole.
@@ -113,6 +109,8 @@ struct CurvePlot: View, Animatable {
             func points(_ curve: Int) -> [CGPoint] {
                 (0..<n).map { CGPoint(x: size.width * CGFloat($0) / CGFloat(n - 1), y: y(curves.values[curve * n + $0])) }
             }
+            /// Read from what is drawn, so a line that goes away sinks into the other first.
+            func differ(_ a: Int, _ b: Int) -> Bool { (0..<n).contains { abs(curves.values[a * n + $0] - curves.values[b * n + $0]) > 0.02 } }
             let left = points(0)
             let form = Path { path in
                 path.move(to: CGPoint(x: 0, y: zero))
@@ -132,15 +130,15 @@ struct CurvePlot: View, Animatable {
                     ctx.draw(Text(db > 0 ? "+6" : "−6").font(labels).foregroundColor(color), at: CGPoint(x: size.width - axis.trailing / 2, y: y(db)))
                 }
             }
-            if hasFoundation {
-                for curve in isFoundationSplit ? [2, 3] : [2] {
+            if curves.values[2 * n..<4 * n].contains(where: { abs($0) > 0.02 }) {
+                for curve in differ(2, 3) ? [2, 3] : [2] {
                     let line = Path { $0.addLines(points(curve)) }
                     both(.soft) { ctx, color in ctx.stroke(line, with: .color(color), style: StrokeStyle(lineWidth: 1, lineJoin: .round)) }
                 }
             }
             ctx.stroke(base, with: .color(.ink), lineWidth: 1)
             // The right ear as a line over the left ear's form.
-            guard isSplit else { return }
+            guard differ(0, 1) else { return }
             let right = points(1)
             ctx.stroke(Path { $0.addLines(right) }, with: .color(.ink), style: StrokeStyle(lineWidth: 2, lineJoin: .round))
             drawEarNames(size, zero, left, right, both)
@@ -166,43 +164,60 @@ struct CurvePlot: View, Animatable {
 
 /// What some bands do to the sound, as a small line drawn by the engine that plays it.
 struct ResponseMark: View {
-    let bands: [Band]
-    let range: Double
     let color: Color
     let line: CGFloat
-    /// Where the untouched level runs, from the top.
-    var middle = 0.5
-    /// Steps to average on each side. Ten bands are too many bumps for a mark this small.
-    var blur = 0
     /// Filled down to the foot, as a solid block with the curve for its top.
-    var isForm = false
+    let isForm: Bool
+    private let trace: Trace
+
+    /// - Parameters:
+    ///   - middle: Where the untouched level runs, from the top.
+    ///   - blur: Steps to average on each side. Ten bands are too many bumps for a mark this small.
+    init(bands: [Band], range: Double, color: Color, line: CGFloat, middle: Double = 0.5, blur: Int = 0, isForm: Bool = false) {
+        self.color = color
+        self.line = line
+        self.isForm = isForm
+        let steps = Trace.steps, filters = Curve.heard(bands, in: .left).map { Biquad($0, sampleRate: Curve.referenceRate) }
+        // Past both ends as well, so the average stays even there.
+        let levels = (-blur...steps + blur).map { i in
+            filters.reduce(0) { $0 + $1.response(at: min(20 * pow(1000, Double(i) / Double(steps)), Curve.referenceRate * 0.49), sampleRate: Curve.referenceRate) }
+        }
+        trace = Trace(marks: Samples(values: (0...steps).map { i in
+            // The nearer a step, the more it counts.
+            let sum = (-blur...blur).reduce(0) { $0 + levels[i + blur + $1] * Double(blur + 1 - abs($1)) }
+            return sum / Double((blur + 1) * (blur + 1)) / range
+        } + [middle, line]), isForm: isForm)
+    }
 
     var body: some View {
-        Canvas { ctx, size in
-            let steps = 60, half = (size.height - line) / 2
-            let filters = Curve.heard(bands, in: .left).map { Biquad($0, sampleRate: Curve.referenceRate) }
-            // Past both ends as well, so the average stays even there.
-            let levels = (-blur...steps + blur).map { i in
-                filters.reduce(0) { $0 + $1.response(at: min(20 * pow(1000, Double(i) / Double(steps)), Curve.referenceRate * 0.49), sampleRate: Curve.referenceRate) }
-            }
+        if isForm { trace.fill(color) } else { trace.stroke(color, style: StrokeStyle(lineWidth: line, lineCap: .round, lineJoin: .round)) }
+    }
+
+    /// The curve as a shape that turns into another one.
+    private struct Trace: Shape {
+        static let steps = 60
+        /// The level at each step as a part of the range, then where the untouched level runs and the line's width.
+        var marks: Samples
+        let isForm: Bool
+
+        var animatableData: Samples {
+            get { marks }
+            set { marks = newValue }
+        }
+
+        func path(in rect: CGRect) -> Path {
+            let steps = Self.steps, middle = marks.values[steps + 1], line = marks.values[steps + 2], half = (rect.height - line) / 2
             let points = (0...steps).map { i in
-                // The nearer a step, the more it counts.
-                let sum = (-blur...blur).reduce(0) { $0 + levels[i + blur + $1] * Double(blur + 1 - abs($1)) }
-                let t = Double(i) / Double(steps), db = sum / Double((blur + 1) * (blur + 1))
-                return CGPoint(x: line / 2 + (size.width - line) * t, y: min(max(size.height * middle - half * db / range, line / 2), size.height - line / 2))
+                CGPoint(x: line / 2 + (rect.width - line) * Double(i) / Double(steps),
+                        y: min(max(rect.height * middle - half * marks.values[i], line / 2), rect.height - line / 2))
             }
-            guard isForm else {
-                ctx.stroke(Path { $0.addLines(points) }, with: .color(color), style: StrokeStyle(lineWidth: line, lineCap: .round, lineJoin: .round))
-                return
-            }
-            ctx.fill(Path { path in
-                path.move(to: CGPoint(x: 0, y: size.height))
-                path.addLine(to: CGPoint(x: 0, y: points[0].y))
+            return Path { path in
+                guard isForm else { path.addLines(points); return }
+                path.move(to: CGPoint(x: 0, y: rect.height))
                 points.forEach { path.addLine(to: $0) }
-                path.addLine(to: CGPoint(x: size.width, y: points[steps].y))
-                path.addLine(to: CGPoint(x: size.width, y: size.height))
+                path.addLine(to: CGPoint(x: rect.width, y: rect.height))
                 path.closeSubpath()
-            }, with: .color(color))
+            }
         }
     }
 }

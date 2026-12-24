@@ -7,8 +7,8 @@ struct AppsList: View {
     var body: some View {
         VStack(alignment: .leading, spacing: Look.near) {
             MasterRow(volume: $store.profile.volume).padding(.bottom, Look.near)
-            if store.apps.isEmpty { Text("Nothing is playing").foregroundStyle(Color.soft) }
-            ForEach(store.apps) { AppRow(app: $0) }
+            if store.apps.isEmpty { Text("Nothing is playing").foregroundStyle(Color.soft).transition(Motion.opening) }
+            ForEach(store.apps) { AppRow(app: $0).transition(Motion.opening) }
         }
     }
 }
@@ -28,7 +28,7 @@ private struct MasterRow: View {
                 Text("Volume")
                 Spacer()
                 Text(volume, format: .percent.precision(.fractionLength(0))).font(.otho(.display, bold: true))
-                    .contentTransition(.numericText(value: volume)).onTapGesture(count: 2) { volume = 1 }
+                    .contentTransition(.numericText(value: volume)).onTapGesture(count: 2) { withAnimation(Motion.swing) { volume = 1 } }
             }
             .accessibilityHidden(true)
             Fader(name: "Master volume", value: $volume, dot: 24).help("Master volume, up to 200%")
@@ -58,11 +58,12 @@ struct AppRow: View {
                 Fader(name: "\(app.name) volume", value: volume)
                 Text(settings.volume, format: .percent.precision(.fractionLength(0)))
                     .font(.otho(.small)).foregroundStyle(Color.soft).opacity(isOver || settings.volume != 1 ? 1 : 0).frame(width: Column.percent, alignment: .trailing)
-                    .onTapGesture(count: 2) { volume.wrappedValue = 1 }
+                    .onTapGesture(count: 2) { withAnimation(Motion.swing) { volume.wrappedValue = 1 } }
                 Button { store.expanded = isOpen ? nil : .app(app.key) } label: {
                     Group {
                         if isOpen {
                             Image(systemName: "chevron.up").font(.system(size: 10, weight: .semibold)).foregroundStyle(Color.ink)
+                                .transition(.scale(scale: 0.5).combined(with: .opacity))
                         } else {
                             // The app's own curve in red, or a plain bell, hung lower as it only rises.
                             ResponseMark(bands: settings.tone?.bands ?? [Band(kind: .peak, frequency: 630, gain: 12, q: 0.5)], range: 12,
@@ -77,13 +78,14 @@ struct AppRow: View {
                 .accessibilityLabel("\(app.name) equalizer")
             }
             .onHover { isOver = $0 }
+            .animation(Motion.quick, value: isOver)
+            .animation(Motion.quick, value: app.isPlaying)
             if isOpen {
-                ToneEditor(tone: settings.tone ?? .flat, height: 168, selected: $selected, picking: $picking) { p in store.setApp(app.key) { $0.tone = p } }
+                ToneEditor(tone: settings.tone ?? .flat, height: 168, selected: $selected.animation(Motion.reveal), picking: $picking.animation(Motion.reveal)) { p in store.setApp(app.key) { $0.tone = p } }
                     .padding(.horizontal, -Look.inset)
                     .padding(.bottom, Look.apart)
-                    .transition(.scale(scale: 0.96, anchor: .topTrailing).combined(with: .opacity))
+                    .transition(Motion.opening)
             }
         }
-        .animation(.easeOut(duration: 0.2), value: isOpen)
     }
 }

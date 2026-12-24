@@ -7,12 +7,18 @@ import SwiftUI
 final class StatusPanel: NSObject, NSWindowDelegate {
     private let store: Store
     private let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
-    private var panel: NSPanel?
+    private var panel: Panel?
     private var clicks: Any?
 
-    private final class Panel: NSPanel {
+    final class Panel: NSPanel {
         override var canBecomeKey: Bool { true }
-        override func cancelOperation(_ sender: Any?) { close() }
+        var dismiss: () -> Void = {}
+        #if DEBUG
+        /// Filmed off the screen it takes clicks as if it were in front, and leaves the keyboard where it is.
+        var isFilmed = false
+        override var isKeyWindow: Bool { isFilmed || super.isKeyWindow }
+        #endif
+        override func cancelOperation(_ sender: Any?) { dismiss() }
     }
 
     init(store: Store) {
@@ -50,7 +56,7 @@ final class StatusPanel: NSObject, NSWindowDelegate {
         return image
     }()
 
-    @objc private func toggle() { panel == nil ? open() : panel?.close() }
+    @objc private func toggle() { panel == nil ? open() : close() }
 
     func open() {
         guard panel == nil else { panel?.makeKeyAndOrderFront(nil); return }
@@ -58,20 +64,35 @@ final class StatusPanel: NSObject, NSWindowDelegate {
         let room = screen.visibleFrame
         store.panelOpened()
 
-        let panel = Panel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         // Just after launch macOS may not have placed the icon yet: open at the menu bar's right end then.
         let isPlaced = icon.frame.minY > room.midY && icon.frame.maxY <= screen.frame.maxY
         let top = isPlaced ? min(icon.frame.minY, room.maxY) : room.maxY
         let left = isPlaced ? icon.frame.minX : room.maxX
-        let content = PanelFrame(room: top - room.minY) { [weak panel] size in
+        let panel = Self.makePanel(store: store, left: left, top: top, room: room)
+        panel.dismiss = { [weak self] in self?.close() }
+        panel.delegate = self
+        self.panel = panel
+        panel.makeKeyAndOrderFront(nil)
+        // After the click that opened it, which would clear the highlight.
+        DispatchQueue.main.async { [weak self] in self?.item.button?.highlight(self?.panel != nil) }
+        clicks = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] _ in
+            // The file dialogs run in another process.
+            if NSApp.modalWindow == nil { self?.close() }
+        }
+    }
+
+    /// The panel with its top left corner at a place, inside `room`.
+    static func makePanel(store: Store, left: CGFloat, top: CGFloat, room: NSRect, content: PanelView? = nil) -> Panel {
+        let panel = Panel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        let frame = PanelFrame(room: top - room.minY) { [weak panel] size in
             guard let panel else { return }
             // Under the icon, its top edge staying put; moved in when the screen ends first.
             let x = max(min(left, room.maxX - size.width), room.minX)
             panel.setFrame(NSRect(x: x, y: top - size.height, width: size.width, height: size.height), display: true)
         } content: {
-            PanelView()
+            content ?? PanelView()
         }
-        let host = NSHostingView(rootView: content.environmentObject(store))
+        let host = NSHostingView(rootView: frame.environmentObject(store))
         host.sizingOptions = []
         host.wantsLayer = true
         host.layer?.cornerRadius = Look.radius
@@ -85,32 +106,36 @@ final class StatusPanel: NSObject, NSWindowDelegate {
         panel.isOpaque = false
         panel.hasShadow = true
         panel.isReleasedWhenClosed = false
-        panel.delegate = self
-        self.panel = panel
         host.layoutSubtreeIfNeeded()
-        panel.makeKeyAndOrderFront(nil)
-        // After the click that opened it, which would clear the highlight.
-        DispatchQueue.main.async { [weak self] in self?.item.button?.highlight(self?.panel != nil) }
-        clicks = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] _ in
-            // The file dialogs run in another process.
-            if NSApp.modalWindow == nil { self?.panel?.close() }
-        }
+        return panel
     }
 
     func windowDidResignKey(_ notification: Notification) {
         DispatchQueue.main.async { [weak self] in
-            if NSApp.modalWindow == nil, NSApp.keyWindow == nil { self?.panel?.close() }
+            if NSApp.modalWindow == nil, NSApp.keyWindow == nil { self?.close() }
         }
     }
 
-    func windowWillClose(_ notification: Notification) {
+    /// Like a menu, it is there at once and fades when it goes.
+    private func close() {
+        guard let panel else { return }
+        self.panel = nil
         clicks.map(NSEvent.removeMonitor)
         clicks = nil
-        // Nothing in the panel draws or listens while it is closed.
-        panel?.contentView = nil
-        panel = nil
         item.button?.highlight(false)
         store.panelClosed()
+        panel.delegate = nil
+        panel.ignoresMouseEvents = true
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = 0.12
+            panel.animator().alphaValue = 0
+        } completionHandler: {
+            MainActor.assumeIsolated {
+                // Nothing in the panel draws or listens while it is closed.
+                panel.contentView = nil
+                panel.close()
+            }
+        }
     }
 }
 
@@ -123,11 +148,28 @@ private struct PanelFrame<Content: View>: View {
 
     var body: some View {
         ScrollView(.vertical) {
-            content.onGeometryChange(for: CGSize.self) { $0.size } action: { size = CGSize(width: $0.width, height: min($0.height, room)) }
+            content.onGeometryChange(for: CGSize.self) { $0.size } action: { new in
+                // On the same clock as what moves inside, so the window's lower edge keeps to it even when it is changed halfway.
+                // It is told a moment late: growing, it goes ahead, so nothing is cut.
+                withAnimation(size.map { $0.height < new.height ? Motion.lead : Motion.reveal } ?? nil) { size = CGSize(width: new.width, height: min(new.height, room)) }
+            }
         }
         .scrollBounceBehavior(.basedOnSize)
+        // While the window grows it is shorter than what it holds, which is not something to scroll.
+        .scrollIndicators((size?.height ?? 0) < room ? .never : .automatic)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Color.ground)
-        .onChange(of: size) { if let size { onSize(size) } }
+        .modifier(Edge(size: size ?? .zero, onSize: onSize))
+    }
+}
+
+/// Tells the window its size at every step of the way.
+private struct Edge: ViewModifier, Animatable {
+    var size: CGSize
+    let onSize: (CGSize) -> Void
+    var animatableData: CGSize.AnimatableData { get { size.animatableData } set { size.animatableData = newValue } }
+
+    func body(content: Content) -> some View {
+        content.onChange(of: size) { onSize(CGSize(width: size.width, height: size.height.rounded(.up))) }
     }
 }

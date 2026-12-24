@@ -7,8 +7,8 @@ import TonalCore
 enum Snapshot {
     nonisolated static func runIfAsked() {
         let args = CommandLine.arguments
-        guard let i = args.firstIndex(of: "--snapshot"), i + 1 < args.count else { return }
-        MainActor.assumeIsolated { render(to: URL(fileURLWithPath: args[i + 1])) }
+        if let i = args.firstIndex(of: "--snapshot"), i + 1 < args.count { MainActor.assumeIsolated { render(to: URL(fileURLWithPath: args[i + 1])) } }
+        if let i = args.firstIndex(of: "--motion"), i + 1 < args.count { MainActor.assumeIsolated { film(to: URL(fileURLWithPath: args[i + 1])) } }
     }
 
     private static func render(to folder: URL) {
@@ -24,16 +24,10 @@ enum Snapshot {
                 window.appearance = host.appearance
                 window.contentView = host
                 window.orderFrontRegardless()
-                RunLoop.main.run(until: Date().addingTimeInterval(0.5))
+                RunLoop.main.run(until: Date().addingTimeInterval(1))   // the form has stood up
                 window.setContentSize(host.fittingSize)
                 RunLoop.main.run(until: Date().addingTimeInterval(0.1))
-                guard let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(host.bounds.width * 2), pixelsHigh: Int(host.bounds.height * 2),
-                                                 bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
-                                                 colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0) else { exit(1) }
-                rep.size = host.bounds.size
-                host.cacheDisplay(in: host.bounds, to: rep)
-                try? rep.representation(using: .png, properties: [:])?
-                    .write(to: folder.appendingPathComponent("\(name)-\(dark ? "dark" : "light").png"))
+                picture(of: host, scale: 2, to: folder.appendingPathComponent("\(name)-\(dark ? "dark" : "light").png"))
                 window.orderOut(nil)
             }
         }
@@ -46,6 +40,66 @@ enum Snapshot {
             if let image = ctx.makeImage() {
                 try? NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:])?.write(to: folder.appendingPathComponent("menubar.png"))
             }
+        }
+        exit(0)
+    }
+
+    private static func picture(of host: NSView, scale: CGFloat, to file: URL) {
+        // Its size is part of what moves: settle it before the picture is measured.
+        host.layoutSubtreeIfNeeded()
+        guard let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(host.bounds.width * scale), pixelsHigh: Int(host.bounds.height * scale),
+                                         bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
+                                         colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0) else { exit(1) }
+        rep.size = host.bounds.size
+        host.cacheDisplay(in: host.bounds, to: rep)
+        try? rep.representation(using: .png, properties: [:])?.write(to: file)
+    }
+
+    /// `--motion <folder>`: the real panel, off the screen, changing; a picture every few hundredths of a second.
+    private static func film(to folder: URL) {
+        _ = NSApplication.shared
+        let changes: [(String, PanelView, (Store) -> Void, ((Store) -> Void)?)] = [
+            // Without a change of its own: a click, on the sound's name or on the plus.
+            ("sounds", PanelView(), { _ in }, nil),
+            ("sounds-close", PanelView(picking: true), { _ in }, nil),
+            ("band", PanelView(picking: true), { _ in }, nil),
+            ("band-open", PanelView(), { _ in }, nil),
+            ("headphones", PanelView(), { _ in }, { $0.expanded = .headphones }),
+            ("open", PanelView(), { _ in }, { _ in }),
+            ("sound", PanelView(picking: true), { _ in }, { $0.profile.tone = Preset.builtIn[1].following($0.profile.tone) }),
+            ("pick", PanelView(picking: true), { _ in }, { s in withAnimation(Motion.swing) { s.profile.tone = Preset.builtIn[1].following(s.profile.tone) } }),
+            ("tasting-end", PanelView(), { $0.startTasting() }, { $0.listening = .normal }),
+            ("off", PanelView(), { _ in }, { $0.settings.enabled = false }),
+            ("settings", PanelView(), { _ in }, { $0.expanded = .shortcuts }),
+            ("settings-close", PanelView(), { $0.expanded = .shortcuts }, { $0.expanded = nil }),
+            ("app", PanelView(), { _ in }, { $0.expanded = .app("com.apple.Music") }),
+            ("error", PanelView(), { _ in }, { $0.error = "Could not switch to Studio Display" }),
+            ("tasting", PanelView(), { _ in }, { $0.startTasting() }),
+            ("answer", PanelView(), { $0.startTasting() }, { $0.answer(.a) }),
+            ("remove", PanelView(), { _ in }, { s in withAnimation(Motion.swing) { _ = s.profile.tone.bands.remove(at: 4) } }),
+        ]
+        for (name, view, prepare, change) in changes {
+            let store = makeStore()
+            prepare(store)
+            let room = NSRect(x: -6000, y: -6000, width: 2000, height: 1600)
+            let panel = StatusPanel.makePanel(store: store, left: room.minX, top: room.maxY, room: room, content: view)
+            panel.isFilmed = true
+            panel.orderFrontRegardless()
+            if name != "open" { RunLoop.main.run(until: Date().addingTimeInterval(1)) }
+            let start = Date(), click = name.hasPrefix("band") ? CGPoint(x: 400, y: 94) : CGPoint(x: 180, y: 55)
+            if let change { change(store) } else {
+                for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+                    NSEvent.mouseEvent(with: type, location: CGPoint(x: click.x, y: panel.frame.height - click.y), modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                                       windowNumber: panel.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1).map(panel.sendEvent)
+                    RunLoop.main.run(until: Date().addingTimeInterval(0.1))
+                }
+            }
+            for frame in 0..<12 {
+                RunLoop.main.run(until: start.addingTimeInterval(Double(frame) * 0.05 + 0.01))
+                let time = Int(Date().timeIntervalSince(start) * 1000)
+                if let host = panel.contentView { picture(of: host, scale: 1, to: folder.appendingPathComponent(String(format: "%@-%03d.png", name, time))) }
+            }
+            panel.orderOut(nil)
         }
         exit(0)
     }

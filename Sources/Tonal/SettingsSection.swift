@@ -21,6 +21,8 @@ struct SettingsSection: View {
             row("Next preset", .nextPreset)
             row("Original while held", .original)
         }
+        .animation(Motion.quick, value: recording)
+        .animation(Motion.quick, value: store.settings.shortcuts)
         .onDisappear(perform: stop)
     }
 

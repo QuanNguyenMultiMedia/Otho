@@ -56,7 +56,9 @@ struct Press: ButtonStyle {
         var body: some View {
             configuration.label
                 .contentShape(Rectangle().inset(by: -4))
-                .opacity(!isEnabled ? 0.35 : configuration.isPressed ? 0.4 : isOver ? 0.65 : 1)
+                .opacity(!isEnabled ? 0.35 : isOver ? 0.65 : 1)
+                .scaleEffect(configuration.isPressed && !Motion.isReduced ? 0.95 : 1)
+                .animation(Motion.quick, value: [isOver, isEnabled, configuration.isPressed])
                 .onHover { isOver = $0 }
         }
     }
@@ -79,7 +81,7 @@ struct DotSwitch: ToggleStyle {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .animation(.spring(duration: 0.25, bounce: 0.3), value: isOn)
+        .animation(Motion.touch, value: isOn)
         .accessibilityRepresentation { Toggle(isOn: configuration.$isOn) { configuration.label } }
     }
 }
@@ -108,8 +110,10 @@ struct Travel {
     }
 
     /// One step, past the rest point's hold.
-    func step(_ value: Binding<Double>, _ direction: Double) {
-        value.wrappedValue = min(max(((value.wrappedValue + direction * 0.05) * 100).rounded() / 100, range.lowerBound), range.upperBound)
+    @MainActor func step(_ value: Binding<Double>, _ direction: Double) {
+        withAnimation(Motion.touch) {
+            value.wrappedValue = min(max(((value.wrappedValue + direction * 0.05) * 100).rounded() / 100, range.lowerBound), range.upperBound)
+        }
     }
 }
 
@@ -142,15 +146,18 @@ struct Fader: View {
             ZStack {
                 Rectangle().fill(Color.faint).frame(height: 2).position(x: geo.size.width / 2, y: mid)
                 Rectangle().fill(Color.ink).frame(width: abs(x - from), height: 2).position(x: (x + from) / 2, y: mid)
-                if abs(x - rest) > dot / 2 + 2 { Rectangle().fill(Color.off).frame(width: 1.5, height: 8).position(x: rest, y: mid) }
-                Circle().fill(Color.ink).frame(width: dot, height: dot).position(x: x, y: mid)
+                Rectangle().fill(Color.off).frame(width: 1.5, height: 8).opacity(abs(x - rest) > dot / 2 + 2 ? 1 : 0).position(x: rest, y: mid)
+                Circle().fill(Color.ink).frame(width: dot, height: dot).scaleEffect(grip == nil ? 1 : 1.2).animation(Motion.touch, value: grip == nil).position(x: x, y: mid)
             }
             .contentShape(Rectangle())
             .gesture(DragGesture(minimumDistance: 0)
                 .onChanged { drag in
                     let held = grip ?? (abs(drag.startLocation.x - x) <= dot ? x - drag.startLocation.x : 0)
+                    // Taken off the dot, it comes to the pointer; from there on it is held.
+                    withAnimation(grip == nil ? Motion.touch : nil) {
+                        travel.set($value, to: travel.value(at: (drag.location.x + held - dot / 2) / max(run, 1)))
+                    }
                     grip = held
-                    travel.set($value, to: travel.value(at: (drag.location.x + held - dot / 2) / max(run, 1)))
                 }
                 .onEnded { _ in grip = nil })
         }

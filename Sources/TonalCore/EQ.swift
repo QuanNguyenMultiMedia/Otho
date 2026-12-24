@@ -82,6 +82,17 @@ public struct Preset: Codable, Hashable, Identifiable, Sendable {
         graphic("Night", [-6, -4, -2, 0, 1, 2, 2, 0, -2, -4]),
     ]
 
+    /// This sound with its bands counted as those of `other` moved, one by one, so a screen can carry each over.
+    public func following(_ other: Preset) -> Preset {
+        var next = self
+        var taken = Set<UUID>()
+        for i in next.bands.indices {
+            if i < other.bands.count { next.bands[i].id = other.bands[i].id }
+            if !taken.insert(next.bands[i].id).inserted { next.bands[i].id = UUID() }
+        }
+        return next
+    }
+
     public func sameSound(as other: Preset) -> Bool {
         bands.count == other.bands.count && zip(bands, other.bands).allSatisfy { $0.sameSound(as: $1) }
     }

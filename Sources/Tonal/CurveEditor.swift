@@ -18,6 +18,8 @@ struct CurveEditor: View {
     @State private var analyzer = SpectrumAnalyzer()
     @State private var drag: Drag?
     @State private var hovered: UUID?
+    /// The form stands up from the line when it first shows.
+    @State private var isRisen = false
 
     /// Taken at mouse down. The scale is held so it doesn't run away from the pointer; travel is measured on the screen
     /// because selecting a band resizes the window, which shifts the gesture's own coordinates.
@@ -48,41 +50,45 @@ struct CurveEditor: View {
                     .frame(width: size.width, height: size.height)
                     .allowsHitTesting(false)
                 }
-                CurvePlot(tone: tone.bands, foundation: foundation, axis: axis(size.width), range: range, isHeard: !isDimmed, labels: .otho(.small))
+                CurvePlot(tone: isRisen ? tone.bands : [], foundation: isRisen ? foundation : [], axis: axis(size.width), range: range, isHeard: !isDimmed, labels: .otho(.small))
                     .frame(width: size.width, height: size.height)
                 ForEach([100.0, 1000, 10000], id: \.self) { freq in
                     Text(freq < 1000 ? "\(Int(freq))" : "\(Int(freq / 1000))k").font(.otho(.small)).foregroundStyle(Color.soft)
                         .position(x: axis(size.width).x(freq), y: size.height + scaleHeight - 6).accessibilityHidden(true)
                 }
-                // By place, so the dots glide to where the next sound has them.
-                ForEach(Array(tone.bands.enumerated()), id: \.offset) { _, band in handle(band, size, range) }
+                ForEach(tone.bands) { band in handle(band, size, range) }
             }
         }
+        .onAppear { withAnimation(Motion.swing) { isRisen = true } }
     }
 
     private func handle(_ band: Band, _ size: CGSize, _ range: Double) -> some View {
         let isSel = band.id == selected
-        let level = tone.bands.firstIndex { $0.id == band.id }.map { Curve.level(band: $0, in: tone.bands) } ?? 0
+        let level = !isRisen ? 0 : tone.bands.firstIndex { $0.id == band.id }.map { Curve.level(band: $0, in: tone.bands) } ?? 0
         let center = CGPoint(x: axis(size.width).x(band.frequency), y: y(level, size.height, range))
         return Circle()
             .fill(isSel ? Color.ground : Color.ink)
             .overlay(Circle().strokeBorder(Color.ink, lineWidth: 3))
             .frame(width: isSel ? 22 : 10, height: isSel ? 22 : 10)
             .scaleEffect(hovered == band.id && !isSel ? 1.5 : 1)
-            .animation(.spring(duration: 0.2, bounce: 0.4), value: hovered)
+            .animation(Motion.touch, value: [isSel, hovered == band.id])
             .contentShape(Circle().inset(by: isSel ? -2 : -8))
             .onHover { hovered = $0 ? band.id : hovered == band.id ? nil : hovered }
             .position(center)
+            // Out of its own place on the curve, and back into it.
+            .transition(.scale(scale: 0, anchor: UnitPoint(x: center.x / max(size.width, 1), y: center.y / max(size.height + scaleHeight, 1))).combined(with: .opacity))
             .gesture(DragGesture(minimumDistance: 0)
                 .onChanged { _ in
-                    selected = band.id
+                    // Once: opening the band's numbers is animated, following the pointer is not.
+                    if selected != band.id { selected = band.id }
                     guard let pointer else { return }
                     guard let drag else { drag = Drag(range: range, handle: center, pointer: pointer); return }
                     let dx = pointer.x - drag.pointer.x, dy = pointer.y - drag.pointer.y
                     guard hypot(dx, dy) > 1 else { return }
                     move(band.id, to: axis(size.width).frequency(drag.handle.x + dx).rounded(), level: g(drag.handle.y + dy, size.height, drag.range))
                 }
-                .onEnded { _ in drag = nil })
+                // The scale settles around what was made.
+                .onEnded { _ in withAnimation(Motion.swing) { drag = nil } })
             .accessibilityElement()
             .accessibilityLabel(Text("\(band.frequency, format: .number.precision(.fractionLength(0))) Hz"))
             .accessibilityValue(Text("\(level, format: .number.precision(.fractionLength(1))) dB"))
@@ -158,7 +164,7 @@ struct BandControls: View {
                     var p = tone
                     p.bands.removeAll { $0.id == band.id }
                     selected = nil
-                    onChange(p)
+                    withAnimation(Motion.swing) { onChange(p) }
                 }
                 .buttonStyle(Word(quiet: true)).accessibilityLabel("Remove band")
             }
@@ -186,7 +192,7 @@ struct BandControls: View {
             guard let i = tone.bands.firstIndex(where: { $0.id == band.id }) else { return }
             var p = tone
             p.bands[i][keyPath: key] = value
-            onChange(p)
+            withAnimation(Motion.swing) { onChange(p) }
         })
     }
 
@@ -224,7 +230,7 @@ struct AddBandButton: View {
                 let band = Band(kind: .peak, frequency: Curve.openFrequency(among: tone.bands), gain: 0, q: 1)
                 var p = tone
                 p.bands.append(band)
-                onChange(p)
+                withAnimation(Motion.swing) { onChange(p) }
                 selected = band.id
             } label: {
                 Path { $0.move(to: .init(x: 8, y: 0)); $0.addLine(to: .init(x: 8, y: 16)); $0.move(to: .init(x: 0, y: 8)); $0.addLine(to: .init(x: 16, y: 8)) }
@@ -251,7 +257,6 @@ struct ToneEditor: View {
     /// into a field where it stands.
     var naming: Binding<Bool>?
     let onChange: (Preset) -> Void
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -270,17 +275,16 @@ struct ToneEditor: View {
                 .frame(height: height).padding(.top, Look.near)
             if let band = tone.bands.first(where: { $0.id == selected }) {
                 BandControls(tone: tone, band: band, selected: $selected, onChange: onChange).padding(.horizontal, Look.inset).padding(.top, Look.apart)
+                    .transition(Motion.opening)
             } else if picking {
                 SoundPicker(tone: tone, onImport: onImport) { next in
                     // The curve swings over to the new sound.
-                    withAnimation(reduceMotion ? nil : .spring(duration: 0.45, bounce: 0.3)) { onChange(next) }
+                    withAnimation(Motion.swing) { onChange(next.following(tone)) }
                 }
                 .padding(.horizontal, Look.inset).padding(.top, Look.apart)
-                .transition(.opacity)
+                .transition(Motion.opening)
             }
         }
-        .animation(.easeOut(duration: 0.2), value: selected)
-        .animation(.easeOut(duration: 0.2), value: picking)
     }
 
     private func title(_ naming: Binding<Bool>) -> some View {
@@ -305,6 +309,7 @@ struct ToneEditor: View {
             HStack(spacing: Look.tight) {
                 // Only the panel's own sound may take a second line.
                 Text(name).font(.otho(isMain ? .display : .lead, bold: true)).lineLimit(isMain ? 2 : 1).minimumScaleFactor(isMain ? 0.7 : 1).multilineTextAlignment(.leading)
+                    .turns(with: tone.name)
                 Image(systemName: "chevron.down").font(.system(size: 11, weight: .semibold)).foregroundStyle(Color.soft)
                     .rotationEffect(.degrees(isOpen ? 180 : 0)).accessibilityHidden(true)
             }
@@ -374,8 +379,9 @@ struct SoundPicker: View {
 
     private func grid(_ sounds: [Preset]) -> some View {
         LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: Look.near, alignment: .topLeading), count: 3), alignment: .leading, spacing: Look.apart) {
-            ForEach(sounds, id: \.name) { sound in
-                SoundTile(sound: sound, isChosen: sound.name == tone.name) { onPick(sound) }
+            ForEach(Array(sounds.enumerated()), id: \.element.name) { i, sound in
+                SoundTile(sound: sound, order: i, isChosen: sound.name == tone.name) { onPick(sound) }
+                    .transition(.opacity)
             }
         }
     }
@@ -383,15 +389,17 @@ struct SoundPicker: View {
 
 private struct SoundTile: View {
     let sound: Preset
+    let order: Int
     let isChosen: Bool
     let pick: () -> Void
     @State private var isOver = false
+    @State private var isUp = false
 
     var body: some View {
         Button(action: pick) {
             VStack(alignment: .leading, spacing: Look.tight) {
                 ResponseMark(bands: sound.bands, range: 10, color: isChosen ? .signal : isOver ? .ink : .off, line: 0, blur: 6, isForm: true)
-                    .frame(height: 48)
+                    .frame(height: 48).grows(isUp, order: order)
                 Text(sound.name).font(.otho(.body, bold: isChosen)).foregroundStyle(isChosen ? Color.signal : .ink)
                     .lineLimit(2).lineSpacing(3).multilineTextAlignment(.leading)
             }
@@ -399,7 +407,8 @@ private struct SoundTile: View {
         }
         .buttonStyle(.plain)
         .onHover { isOver = $0 }
-        .animation(.easeOut(duration: 0.12), value: isOver)
+        .onAppear { isUp = true }
+        .animation(Motion.quick, value: isOver)
         .accessibilityLabel(sound.name).accessibilityAddTraits(isChosen ? .isSelected : [])
     }
 }

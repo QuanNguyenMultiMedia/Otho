@@ -284,7 +284,7 @@ final class Store: ObservableObject {
             guard pressed else { return }
             let all = Preset.builtIn + settings.presets
             let i = all.lastIndex { $0.name == profile.tone.name } ?? -1
-            profile.tone = all[(i + 1) % all.count]
+            profile.tone = all[(i + 1) % all.count].following(profile.tone)
         case .original:
             // The listening test has its own comparison.
             if pressed, listening == .normal, settings.enabled { listening = .original }
