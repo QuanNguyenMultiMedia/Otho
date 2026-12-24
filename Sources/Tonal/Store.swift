@@ -498,6 +498,9 @@ final class Store: ObservableObject {
         guard !rebuilding else { return }
         checkPermission()
         guard !needsPermission, !rebuilding else { return }
+        var ask = settings.donationAsk
+        ask.ran(on: .now)
+        if ask != settings.donationAsk { settings.donationAsk = ask }  // once a day, not once a second
         logDiagnostics()
         guard !faulted, !rebuilding, Date() >= retryAt else { return }
         let signature = tapGroups.mapValues(Set.init)

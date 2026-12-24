@@ -34,6 +34,10 @@ cd Otho
 OTHO_SIGN_ID=- ./install.sh
 ```
 
+## Tips
+
+Otho is free. If you like it, you can [leave a tip on Ko-fi](https://ko-fi.com/quannguyen9003).
+
 ## License
 
 [MIT](LICENSE)

@@ -39,14 +39,14 @@ struct PanelView: View {
 
     /// What opens, closes, comes or goes in the panel.
     private struct Room: Equatable {
-        let naming: Bool, isTasting: Bool, needsPermission: Bool
+        let naming: Bool, isTasting: Bool, needsPermission: Bool, asksDonation: Bool
         let expanded: Expansion?, error: Problem?, update: String?, apps: [String], presets: [String]
     }
 
     private var room: Room {
         var isTasting = false
         if case .tasting = store.listening { isTasting = true }
-        return Room(naming: naming, isTasting: isTasting, needsPermission: store.needsPermission, expanded: store.expanded, error: store.error,
+        return Room(naming: naming, isTasting: isTasting, needsPermission: store.needsPermission, asksDonation: asksDonation, expanded: store.expanded, error: store.error,
                     update: store.update, apps: store.apps.map(\.key), presets: store.settings.presets.map(\.name))
     }
 
@@ -60,7 +60,16 @@ struct PanelView: View {
         .opacity(0).accessibilityHidden(true)
     }
 
+    /// Never over something that needs fixing.
+    private var asksDonation: Bool { store.settings.donationAsk.isDue && store.error == nil && !store.needsPermission }
+
     @ViewBuilder private var notices: some View {
+        if asksDonation {
+            notice("Otho is free and takes donations.", color: .ink) {
+                Button("Donate") { store.settings.donationAsk.answer(); Donations.open() }
+                Button("No thanks") { store.settings.donationAsk.answer() }.buttonStyle(Word(quiet: true))
+            }
+        }
         if let error = store.error {
             notice(error.text, color: .alarm) {
                 if store.faulted { Button("Restart", action: store.restartAudio) }
@@ -96,6 +105,7 @@ struct PanelView: View {
                 if let update = store.update { Link("Get \(update)", destination: UpdateCheck.page).foregroundStyle(Color.signal).font(.otho(.body, bold: true)) }
                 Button(store.expanded == .shortcuts ? "Done" : "Settings") { store.expanded = store.expanded == .shortcuts ? nil : .shortcuts }
                     .contentTransition(.opacity)
+                Button("Donate", action: Donations.open)
                 Button("Quit") { NSApp.terminate(nil) }
             }
             .buttonStyle(Word(quiet: true))

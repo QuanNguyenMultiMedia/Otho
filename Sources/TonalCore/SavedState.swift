@@ -11,6 +11,7 @@ public struct SavedState: Codable, Equatable, Sendable {
     public var apps: [String: AppSettings] = [:]
     public var presets: [Preset] = []
     public var shortcuts: [ShortcutAction: Shortcut] = [:]
+    public var donationAsk = DonationAsk()
 
     public init() {}
 
@@ -36,6 +37,7 @@ public struct SavedState: Codable, Equatable, Sendable {
         shortcuts = Dictionary(uniqueKeysWithValues: readAll(Shortcut.self, .shortcuts).compactMap { name, s in
             ShortcutAction(rawValue: name).map { ($0, s) }
         })
+        donationAsk = read(DonationAsk.self, .donationAsk) ?? DonationAsk()
     }
 
     private static let key = "settings"

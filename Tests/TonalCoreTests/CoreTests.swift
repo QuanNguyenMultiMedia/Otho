@@ -360,6 +360,21 @@ final class CoreTests: XCTestCase {
         XCTAssertEqual(Sound.loudness(OutputProfile(tone: Preset.builtIn[1]), enabled: false), 1)
     }
 
+    func testDonationIsAskedOnceAfterTwoWeeksOfUse() throws {
+        var state = SavedState()
+        var utc = Calendar(identifier: .gregorian)
+        utc.timeZone = TimeZone(identifier: "UTC")!
+        func run(day: Int) { for hour in [1.0, 20] { state.donationAsk.ran(on: Date(timeIntervalSince1970: (Double(day) * 24 + hour) * 3600), calendar: utc) } }
+        for day in 0..<13 { run(day: day * 3) }
+        XCTAssertFalse(state.donationAsk.isDue)
+        run(day: 60)
+        XCTAssertTrue(state.donationAsk.isDue)
+        state.donationAsk.answer()
+        run(day: 90)
+        let saved = try JSONDecoder().decode(SavedState.self, from: JSONEncoder().encode(state))
+        XCTAssertFalse(saved.donationAsk.isDue)
+    }
+
     func testSettingsMigrateAndRoundTrip() throws {
         let d = UserDefaults(suiteName: "tonal.tests")!
         d.removePersistentDomain(forName: "tonal.tests")
