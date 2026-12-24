@@ -7,12 +7,12 @@
   </picture>
 </p>
 
-<h3 align="center">An equalizer for everything your Mac plays.<br>And a volume slider for each app.</h3>
+<h3 align="center">A menu bar equalizer for Mac</h3>
 
 <p align="center">
-  <a href="https://github.com/QuanNguyenMultiMedia/Tonal/releases/latest/download/Tonal.zip"><b>Download for Mac</b></a>
+  <a href="https://github.com/QuanNguyenMultiMedia/Tonal/releases/latest/download/Tonal.zip"><b>Download Tonal</b></a>
   <br>
-  <sub>Free · macOS 15 or later · Apple silicon and Intel · 300 KB</sub>
+  <sub>Free, for macOS 15 or later</sub>
 </p>
 
 <br>
@@ -23,34 +23,21 @@
 
 <br>
 
-- **Drag the curve.** Ten bands. Move the dots until it sounds right, or start from one of six presets.
-- **Turn one app down.** Safari at 45%, Music at 120%. Every app goes up to 200%.
-- **Fix your headphones.** Import their [AutoEQ](https://autoeq.app) profile, a `ParametricEQ.txt` file.
-- **Forget it's there.** It lives in the menu bar. No driver, no account, no network code.
+Tonal changes the sound of everything your Mac plays, whichever app it comes from. You can also set the volume of each app separately, so the music can stay low while a video call is loud.
 
-## First launch
+Click the icon in the menu bar and drag the points on the curve. There are a few presets to start from, and you can save your own. If [AutoEQ](https://autoeq.app) has a profile for your headphones, download it as `ParametricEQ.txt` and import it from the preset menu.
 
-Tonal isn't notarized by Apple, so macOS blocks it once.
+## Installing
 
-1. Unzip it, move Tonal to Applications and open it. macOS will refuse.
-2. Go to **System Settings › Privacy & Security** and choose **Open Anyway**.
-3. Allow it to capture system audio. Without that it has nothing to equalize.
+Unzip the download, drag Tonal to your Applications folder and open it. macOS will block it the first time because the app isn't notarized by Apple. To let it through, open System Settings, go to Privacy & Security, scroll down and click **Open Anyway**.
 
-> [!NOTE]
-> If Tonal ever crashes, your Mac goes silent on purpose, so nothing jumps to full volume in your ears. Unmute to carry on.
+Tonal will then ask for permission to record system audio. It needs this to change the sound. It doesn't save the audio or send it anywhere.
 
-## How it works
+If Tonal crashes, it mutes your Mac. Without that, every app would jump back to full volume at once. Turn the sound back on and reopen Tonal.
 
-```mermaid
-flowchart LR
-    A[Your apps] -->|Core Audio taps| B[Volume per app] --> C[Equalizer] --> D[Soft limiter] --> E[Speakers]
-```
+## Building from source
 
-About 1,400 lines of Swift and no dependencies. The sound path is in [`AudioEngine.swift`](Sources/Tonal/AudioEngine.swift) and [`EQ.swift`](Sources/Tonal/EQ.swift). The wordmark up top is drawn with the same filter math, in [`wordmark.py`](art/wordmark.py).
-
-## Build it yourself
-
-You need the Swift 6 toolchain, which comes with Xcode 16.
+You need Xcode 16 or later.
 
 ```sh
 git clone https://github.com/QuanNguyenMultiMedia/Tonal.git
@@ -58,8 +45,10 @@ cd Tonal
 TONAL_SIGN_ID=- ./install.sh
 ```
 
-This builds Tonal, puts it in Applications and opens it. If you have an Apple Development certificate, leave out `TONAL_SIGN_ID=-` and macOS will remember the audio permission between builds.
+The script builds the app, copies it to Applications and opens it. If you have an Apple Development certificate, run `./install.sh` on its own. Otherwise macOS asks for the audio permission again after every build.
+
+Tonal gets its audio from Core Audio process taps, so it doesn't install a driver. That code is in [`AudioEngine.swift`](Sources/Tonal/AudioEngine.swift), and the filters are in [`EQ.swift`](Sources/Tonal/EQ.swift).
 
 ## License
 
-[MIT](LICENSE). Made by [Quan Nguyen](https://github.com/QuanNguyenMultiMedia).
+[MIT](LICENSE)
