@@ -13,7 +13,7 @@ struct AppsList: View {
                 Toggle("Even loudness", isOn: $store.settings.levels)
                 Toggle("Lower during calls", isOn: $store.settings.ducks)
             }
-            .toggleStyle(SlideSwitch())
+            .toggleStyle(DotSwitch())
             .padding(.top, Look.near)
         }
     }
@@ -31,8 +31,8 @@ private struct MasterRow: View {
     var body: some View {
         HStack(spacing: Column.gap) {
             Text("Volume").font(.otho(15, bold: true)).frame(width: Column.icon + Column.gap + Column.name, alignment: .leading).accessibilityHidden(true)
-            Fader(name: "Master volume", value: $volume, dot: 18).help("Master volume, up to 200%")
-            Text(volume, format: .percent.precision(.fractionLength(0))).font(.otho(15, bold: true))
+            Fader(name: "Master volume", value: $volume, dot: 20).help("Master volume, up to 200%")
+            Text(volume, format: .percent.precision(.fractionLength(0))).font(.otho(24, bold: true)).fixedSize()
                 .frame(width: Column.percent + Column.gap + Column.curve, alignment: .trailing)
                 .onTapGesture(count: 2) { volume = 1 }.accessibilityHidden(true)
         }
@@ -64,7 +64,10 @@ struct AppRow: View {
                         if isOpen {
                             Image(systemName: "chevron.up").font(.system(size: 10, weight: .semibold)).foregroundStyle(Color.ink)
                         } else {
-                            SmallCurve(tone: settings.tone)
+                            // The app's own curve in red, or a plain bell, hung lower as it only rises.
+                            ResponseMark(bands: settings.tone?.bands ?? [Band(kind: .peak, frequency: 630, gain: 12, q: 0.5)], range: 12,
+                                         color: settings.tone == nil ? .soft : .signal, line: settings.tone == nil ? 1.5 : 2, middle: settings.tone == nil ? 0.75 : 0.5, blur: settings.tone == nil ? 0 : 7)
+                                .frame(height: 20)
                         }
                     }
                     .frame(width: Column.curve, height: Column.icon)
@@ -74,32 +77,12 @@ struct AppRow: View {
                 .accessibilityLabel("\(app.name) equalizer")
             }
             if isOpen {
-                ToneEditor(tone: settings.tone ?? .flat, height: 160, selected: $selected) { p in store.setApp(app.key) { $0.tone = p } }
+                ToneEditor(tone: settings.tone ?? .flat, height: 168, selected: $selected) { p in store.setApp(app.key) { $0.tone = p } }
+                    .padding(.horizontal, -Look.inset)
                     .padding(.bottom, 20)
                     .transition(.scale(scale: 0.96, anchor: .topTrailing).combined(with: .opacity))
             }
         }
         .animation(.easeOut(duration: 0.2), value: isOpen)
-    }
-}
-
-/// The app's own curve, in red; a plain bell while it has none.
-private struct SmallCurve: View {
-    let tone: Preset?
-
-    var body: some View {
-        let bands = tone?.bands ?? [Band(kind: .peak, frequency: 630, gain: 9, q: 0.5)]
-        Canvas { ctx, size in
-            let line: CGFloat = tone == nil ? 1.5 : 2.5, steps = 40
-            let levels = (0...steps).map { Curve.response(Curve.heard(bands, in: .left), at: 20 * pow(1000, Double($0) / Double(steps))) }
-            let range = max(9, levels.map(abs).max() ?? 0)
-            // The plain bell only rises, so it hangs lower to look centred.
-            let middle = size.height * (tone == nil ? 0.7 : 0.5)
-            let points = levels.enumerated().map { i, db in
-                CGPoint(x: line / 2 + (size.width - line) * CGFloat(i) / CGFloat(steps), y: middle - (size.height - line) / 2 * db / range)
-            }
-            ctx.stroke(Path { $0.addLines(points) }, with: .color(tone == nil ? .soft : .signal), style: StrokeStyle(lineWidth: line, lineCap: .round, lineJoin: .round))
-        }
-        .frame(height: 20)
     }
 }

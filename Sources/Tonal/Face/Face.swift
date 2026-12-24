@@ -1,10 +1,22 @@
 import SwiftUI
 
 /// The smiling head from the logo; `FaceShape` holds its curves. It wears its earbud while the equalizer is in the sound.
-struct Face: View {
-    let wearing: Bool
+struct Face: View, Animatable {
     let skin: Color
     let ground: Color
+    /// 0 with the earbud out, 1 with it in. In between it slides through the edge of the head.
+    private var worn: Double
+
+    init(wearing: Bool, skin: Color, ground: Color) {
+        self.skin = skin
+        self.ground = ground
+        worn = wearing ? 1 : 0
+    }
+
+    nonisolated var animatableData: Double {
+        get { worn }
+        set { worn = newValue }
+    }
 
     var body: some View {
         Canvas { ctx, size in
@@ -13,8 +25,8 @@ struct Face: View {
             ctx.translateBy(x: size.width / 2 - 11 * scale, y: size.height / 2)
             ctx.scaleBy(x: scale, y: scale)
             ctx.fill(Self.head, with: .color(skin))
-            if wearing {
-                ctx.fill(Self.bud, with: .color(ground))
+            if worn > 0 {
+                ctx.fill(Self.bud.applying(.init(translationX: (worn - 1) * 230, y: (worn - 1) * 110)), with: .color(ground))
             }
             for line in [FaceShape.eye, FaceShape.smile] {
                 ctx.stroke(Self.curve(line), with: .color(ground), style: .init(lineWidth: FaceShape.line, lineCap: .round))

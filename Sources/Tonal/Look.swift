@@ -63,22 +63,24 @@ struct Press: ButtonStyle {
     }
 }
 
-/// A small switch. Ink when on, so red stays with the sound.
-struct SlideSwitch: ToggleStyle {
+/// A line with a dot at one end or the other, like a fader with two places. Ink when on, so red stays with the sound.
+struct DotSwitch: ToggleStyle {
     func makeBody(configuration: Configuration) -> some View {
+        let isOn = configuration.isOn
         Button { configuration.isOn.toggle() } label: {
-            HStack(spacing: Look.tight) {
-                configuration.label.font(.otho(12)).foregroundStyle(Color.ink).lineLimit(1)
-                Spacer(minLength: 0)
-                RoundedRectangle(cornerRadius: 8)
-                    .fill(configuration.isOn ? Color.ink : Color.off)
-                    .frame(width: 28, height: 16)
-                    .overlay(alignment: configuration.isOn ? .trailing : .leading) { Circle().fill(Color.ground).padding(3) }
+            HStack(spacing: 0) {
+                configuration.label.font(.otho(13)).foregroundStyle(Color.ink).lineLimit(1)
+                Spacer(minLength: Look.tight)
+                Rectangle().fill(isOn ? Color.ink : Color.off).frame(width: 28, height: 2)
+                    .overlay(alignment: isOn ? .trailing : .leading) {
+                        Circle().fill(isOn ? Color.ink : Color.ground).overlay(Circle().strokeBorder(isOn ? Color.ink : Color.soft, lineWidth: 2)).frame(width: 14, height: 14)
+                    }
+                    .frame(height: 20)
             }
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .animation(.easeOut(duration: 0.12), value: configuration.isOn)
+        .animation(.spring(duration: 0.25, bounce: 0.3), value: isOn)
         .accessibilityRepresentation { Toggle(isOn: configuration.$isOn) { configuration.label } }
     }
 }
@@ -180,5 +182,40 @@ extension View {
     /// A text field as a ruled line.
     func ruled(_ rule: Color) -> some View {
         textFieldStyle(.plain).padding(.bottom, 4).overlay(alignment: .bottom) { rule.frame(height: 1) }
+    }
+}
+
+/// The name as drawn for the logo, its last letter the head. The strokes are those of `word` in art/logo/build.py.
+struct Wordmark: View {
+    let height: CGFloat
+
+    var body: some View {
+        // From the tip of the t to the foot of the letters, and out to the nose.
+        let top = -107.0, tall = 324.0, wide = 859.0, scale = height / tall
+        Canvas { ctx, _ in
+            ctx.scaleBy(x: scale, y: scale)
+            ctx.translateBy(x: 17, y: -top)
+            let letters = Path { p in
+                p.addEllipse(in: CGRect(x: 0, y: 6, width: 194, height: 194))
+                p.move(to: .init(x: 280, y: -58)); p.addLine(to: .init(x: 280, y: 140))
+                p.addQuadCurve(to: .init(x: 336, y: 200), control: .init(x: 280, y: 200)); p.addLine(to: .init(x: 344, y: 200))
+                p.move(to: .init(x: 234, y: 6)); p.addLine(to: .init(x: 344, y: 6))
+                p.move(to: .init(x: 416, y: 200)); p.addLine(to: .init(x: 416, y: -90))
+                p.move(to: .init(x: 416, y: 84))
+                p.addCurve(to: .init(x: 486, y: 4), control1: .init(x: 416, y: 30), control2: .init(x: 448, y: 4))
+                p.addCurve(to: .init(x: 554, y: 84), control1: .init(x: 524, y: 4), control2: .init(x: 554, y: 30))
+                p.addLine(to: .init(x: 554, y: 200))
+            }
+            ctx.stroke(letters, with: .color(.ink), style: StrokeStyle(lineWidth: 34, lineCap: .round, lineJoin: .round))
+            ctx.translateBy(x: 711, y: 102)
+            ctx.scaleBy(x: 0.55, y: 0.55)
+            ctx.fill(Face.head, with: .color(.signal))
+            ctx.fill(Face.bud, with: .color(.ground))
+            for line in [FaceShape.eye, FaceShape.smile] {
+                ctx.stroke(Face.curve(line), with: .color(.ground), style: StrokeStyle(lineWidth: FaceShape.line * 1.8, lineCap: .round))
+            }
+        }
+        .frame(width: wide * scale, height: height)
+        .accessibilityElement().accessibilityLabel("Otho")
     }
 }

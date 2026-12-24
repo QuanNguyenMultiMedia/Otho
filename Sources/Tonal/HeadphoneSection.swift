@@ -69,9 +69,9 @@ struct TastingView: View {
     var body: some View {
         VStack(spacing: 0) {
             HStack(spacing: 16) {
-                Face(wearing: true, skin: .signal, ground: .ground).frame(height: 56).accessibilityHidden(true)
+                Face(wearing: true, skin: .signal, ground: .ground).frame(height: 68).accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: Look.tight) {
-                    Text(TasteTest.regions[min(test.region, TasteTest.regions.count - 1)].name).font(.otho(20, bold: true))
+                    Text(TasteTest.regions[min(test.region, TasteTest.regions.count - 1)].name).font(.otho(24, bold: true))
                     Text("\(test.region + 1) of \(TasteTest.regions.count)").foregroundStyle(Color.soft)
                 }
                 Spacer(minLength: 0)

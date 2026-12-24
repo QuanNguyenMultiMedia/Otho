@@ -9,7 +9,7 @@ struct ShortcutsSection: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: Look.tight) {
-            Toggle("Open at login", isOn: Binding(get: { store.launchAtLogin }, set: store.setLaunchAtLogin)).toggleStyle(SlideSwitch()).padding(.bottom, Look.tight)
+            Toggle("Open at login", isOn: Binding(get: { store.launchAtLogin }, set: store.setLaunchAtLogin)).toggleStyle(DotSwitch()).padding(.bottom, Look.tight)
             row("Equalizer on or off", .toggle)
             row("Next preset", .nextPreset)
             row("Original while held", .original)

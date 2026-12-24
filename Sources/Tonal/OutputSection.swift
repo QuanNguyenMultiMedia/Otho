@@ -32,7 +32,7 @@ struct OutputSection: View {
                 Toggle("Crossfeed", isOn: $store.profile.stage.crossfeed).help("Blends the channels like speakers in a room. For headphones.")
                 Toggle("Mono", isOn: $store.profile.stage.mono)
             }
-            .toggleStyle(SlideSwitch())
+            .toggleStyle(DotSwitch())
             .padding(.top, 12)
         }
     }
