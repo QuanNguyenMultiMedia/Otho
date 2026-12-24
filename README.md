@@ -41,7 +41,7 @@ Tonal will then ask for permission to record system audio. It needs this to chan
 
 When a new version is out, a link to it appears at the bottom of the panel. macOS asks for the audio permission again after an update. If there's no sound or no effect, remove Tonal from the list in System Settings, Privacy & Security, Screen & System Audio Recording, and open it again.
 
-If Tonal crashes, it mutes your Mac. Without that, every app would jump back to full volume at once. Turn the sound back on and reopen Tonal.
+If Tonal crashes, it mutes your Mac. Without that, every app would jump back to full volume at once. Reopen Tonal and the sound comes back.
 
 ## Building from source
 

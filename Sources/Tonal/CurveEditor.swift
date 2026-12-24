@@ -253,7 +253,7 @@ struct BandControls: View {
 
     private func field(_ unit: String, _ value: Binding<Double>, format: FloatingPointFormatStyle<Double>) -> some View {
         HStack(spacing: 2) {
-            TextField(unit, value: value, format: format).textFieldStyle(.roundedBorder).frame(width: 52)
+            TextField(unit, value: value, format: TypedNumber(style: format, grouped: unit == "Hz")).textFieldStyle(.roundedBorder).frame(width: 52)
             Text(unit).font(.caption).foregroundStyle(.secondary)
         }
     }
@@ -271,6 +271,23 @@ struct BandControls: View {
         let raw = binding(key)
         return Binding(get: { raw.wrappedValue }, set: { raw.wrappedValue = min(max($0, range.lowerBound), range.upperBound) })
     }
+}
+
+/// Shown the way the Mac writes numbers, read whichever way they are typed.
+private struct TypedNumber: ParseableFormatStyle {
+    let style: FloatingPointFormatStyle<Double>
+    let grouped: Bool
+
+    struct Strategy: ParseStrategy {
+        let grouped: Bool
+        func parse(_ text: String) throws -> Double {
+            guard let value = NumberEntry.parse(text, grouped: grouped) else { throw CocoaError(.formatting) }
+            return value
+        }
+    }
+
+    var parseStrategy: Strategy { Strategy(grouped: grouped) }
+    func format(_ value: Double) -> String { style.format(value) }
 }
 
 struct AddBandButton: View {
@@ -322,6 +339,9 @@ struct PresetMenu: View {
             Section("Built-in") { ForEach(Preset.builtIn) { p in Button(p.name) { onPick(p) } } }
             if !store.settings.presets.isEmpty {
                 Section("Saved") { ForEach(store.settings.presets) { p in Button(p.name) { onPick(p) } } }
+            }
+            if store.settings.presets.contains(where: { $0.name == tone.name }) {
+                Button("Delete “\(tone.name)”") { store.deletePreset(tone.name) }
             }
             if let onImport { Button("Import file…", action: onImport) }
             Button("Export…") { store.exportPreset(tone) }

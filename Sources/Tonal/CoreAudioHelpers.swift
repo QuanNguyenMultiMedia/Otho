@@ -56,6 +56,34 @@ enum CA {
         }
     }
 
+    /// The devices inside an aggregate or Multi-Output Device; nil for a plain device.
+    static func composition(of device: AudioObjectID) -> (main: String, devices: [[String: Any]], isStacked: Bool)? {
+        guard get(device, kAudioDevicePropertyTransportType, default: UInt32(0)) == kAudioDeviceTransportTypeAggregate else { return nil }
+        var addr = address(kAudioAggregateDevicePropertyComposition)
+        var size = UInt32(MemoryLayout<CFDictionary?>.size)
+        var value: Unmanaged<CFDictionary>?
+        guard AudioObjectGetPropertyData(device, &addr, 0, nil, &size, &value) == noErr,
+              let all = value?.takeRetainedValue() as? [String: Any],
+              let devices = all[kAudioAggregateDeviceSubDeviceListKey] as? [[String: Any]],
+              let first = devices.first?[kAudioSubDeviceUIDKey] as? String else { return nil }
+        let main = all[kAudioAggregateDeviceMainSubDeviceKey] as? String
+        return (main.flatMap { $0.isEmpty ? nil : $0 } ?? first, devices, (all[kAudioAggregateDeviceIsStackedKey] as? Int ?? 0) != 0)
+    }
+
+    /// The devices an aggregate or Multi-Output Device plays through; empty for any other device.
+    static func outputMembers(of device: AudioObjectID) -> [AudioObjectID] {
+        guard get(device, kAudioDevicePropertyTransportType, default: UInt32(0)) == kAudioDeviceTransportTypeAggregate else { return [] }
+        return getArray(device, kAudioAggregateDevicePropertyActiveSubDeviceList).filter {
+            !getArray($0, kAudioDevicePropertyStreams, scope: kAudioObjectPropertyScopeOutput).isEmpty
+        }
+    }
+
+    /// The two channels chosen for stereo in Audio MIDI Setup, zero-based.
+    static func stereoChannels(of device: AudioObjectID) -> (left: Int, right: Int) {
+        let pair = get(device, kAudioDevicePropertyPreferredChannelsForStereo, scope: kAudioObjectPropertyScopeOutput, default: SIMD2<UInt32>(1, 2))
+        return (Int(pair.x) - 1, Int(pair.y) - 1)
+    }
+
     static func processObject(for pid: pid_t) -> AudioObjectID? {
         var addr = address(kAudioHardwarePropertyTranslatePIDToProcessObject)
         var pid = pid

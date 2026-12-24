@@ -42,7 +42,7 @@ struct AppRow: View {
         VStack(spacing: 8) {
             HStack(spacing: 8) {
                 if let icon = app.icon { Image(nsImage: icon).resizable().frame(width: 20, height: 20) }
-                Text(app.name).lineLimit(1).frame(width: 84, alignment: .leading)
+                Text(app.name).lineLimit(1).frame(width: 108, alignment: .leading).help(app.name)
                     .foregroundStyle(app.isPlaying ? .primary : .secondary)
                 Slider(value: Binding(get: { settings.volume }, set: { v in store.setApp(app.key) { $0.volume = v } }), in: 0...2)
                     .accessibilityLabel("\(app.name) volume")

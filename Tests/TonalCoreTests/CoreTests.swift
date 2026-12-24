@@ -109,6 +109,37 @@ final class CoreTests: XCTestCase {
         XCTAssertTrue(Preset.parseAutoEQ(p.parametricText, name: "X")!.sameSound(as: p), p.parametricText)
     }
 
+    func testTypedNumbersReadTheSameWithEitherDecimalSign() {
+        for (text, want) in [("1.5", 1.5), ("1,5", 1.5), ("-3,5", -3.5), ("−3.5", -3.5), ("1500", 1500), ("2k", 2000), ("1,5k", 1500), ("6 dB", 6)] {
+            XCTAssertEqual(NumberEntry.parse(text), want, text)
+        }
+        for text in ["4.472", "4,472", "4 472", "4472 Hz"] { XCTAssertEqual(NumberEntry.parse(text, grouped: true), 4472, text) }
+        XCTAssertEqual(NumberEntry.parse("62.5", grouped: true), 62.5)
+        XCTAssertEqual(NumberEntry.parse("1.234.567,8"), 1234567.8)
+        XCTAssertEqual(NumberEntry.parse("0.707"), 0.707)
+        XCTAssertNil(NumberEntry.parse("abc"))
+        XCTAssertNil(NumberEntry.parse(""))
+    }
+
+    func testOutputChannels() {
+        func play(_ map: OutputMap, _ buffers: [Int]) -> [Float] {
+            let stereo: [Float] = [1, 0.5]
+            var first = 0
+            return buffers.flatMap { channels in
+                var out = [Float](repeating: 9, count: channels)
+                map.write(stereo, frames: 1, to: &out, channels: channels, first: first, total: buffers.reduce(0, +))
+                first += channels
+                return out
+            }
+        }
+        XCTAssertEqual(play(OutputMap(), [2]), [1, 0.5])
+        XCTAssertEqual(play(OutputMap(), [1]), [0.75], "a mono headset hears both sides")
+        XCTAssertEqual(play(OutputMap(), [1, 1]), [1, 0.5])
+        XCTAssertEqual(play(OutputMap(left: 2, right: 3), [4]), [0, 0, 1, 0.5])
+        XCTAssertEqual(play(OutputMap(left: 2, right: 3), [2]), [1, 0.5], "a pair the output doesn't have")
+        XCTAssertEqual(play(OutputMap(mirrored: true), [2, 2]), [1, 0.5, 1, 0.5])
+    }
+
     func testNewBandsDoNotLandOnExistingOnes() {
         XCTAssertEqual(Curve.openFrequency(among: []), 1000)
         var bands = Preset.builtIn[0].bands

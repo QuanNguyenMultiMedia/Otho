@@ -112,14 +112,18 @@ final class AudioEngine: @unchecked Sendable {
             guard makeTap(CATapDescription(stereoMixdownOfProcesses: app.processes)) else { return }
         }
 
+        // An aggregate can't contain another: one built on a Multi-Output Device starts but never renders.
+        let parts = CA.composition(of: output) ?? (main: outputUID, devices: [[kAudioSubDeviceUIDKey: outputUID]], isStacked: false)
+        let stereo = CA.stereoChannels(of: output)
+        let map = OutputMap(left: stereo.left, right: stereo.right, mirrored: parts.isStacked)
         let description: [String: Any] = [
             kAudioAggregateDeviceNameKey: "Tonal",
             kAudioAggregateDeviceUIDKey: "tonal.aggregate.\(UUID().uuidString)",
-            kAudioAggregateDeviceMainSubDeviceKey: outputUID,
+            kAudioAggregateDeviceMainSubDeviceKey: parts.main,
             kAudioAggregateDeviceIsPrivateKey: true,
-            kAudioAggregateDeviceIsStackedKey: false,
+            kAudioAggregateDeviceIsStackedKey: parts.isStacked,
             kAudioAggregateDeviceTapAutoStartKey: true,
-            kAudioAggregateDeviceSubDeviceListKey: [[kAudioSubDeviceUIDKey: outputUID]],
+            kAudioAggregateDeviceSubDeviceListKey: parts.devices,
             kAudioAggregateDeviceTapListKey: tapUUIDs.map {
                 [kAudioSubTapDriftCompensationKey: true, kAudioSubTapUIDKey: $0] as [String: Any]
             },
@@ -145,7 +149,7 @@ final class AudioEngine: @unchecked Sendable {
         let tapCount = tapUUIDs.count
         var proc: AudioDeviceIOProcID?
         let status = AudioDeviceCreateIOProcIDWithBlock(&proc, agg, ioQueue) { _, input, _, output, _ in
-            Self.render(dsp: dsp, tapCount: tapCount, input: input, output: output)
+            Self.render(dsp: dsp, map: map, tapCount: tapCount, input: input, output: output)
         }
         guard status == noErr, let proc else { fail("Could not open the output route", new); return }
         new.procID = proc
@@ -159,6 +163,7 @@ final class AudioEngine: @unchecked Sendable {
             old.teardown()
         }
         route = new
+        currentOutput = output
         self.dsp = dsp
         elsewhere = elsewhereNow
         tappedGroups = Dictionary(uniqueKeysWithValues: apps.map { ($0.key, Set($0.processes)) })
@@ -178,10 +183,17 @@ final class AudioEngine: @unchecked Sendable {
 
     /// Processes whose output goes to some device other than `output`.
     private static func processesPlayingElsewhere(than output: AudioObjectID) -> Set<AudioObjectID> {
-        Set(CA.getArray(AudioObjectID(kAudioObjectSystemObject), kAudioHardwarePropertyProcessObjectList).filter {
+        // A process on a Multi-Output or aggregate device reports the devices inside it, never the device itself.
+        let members = Set(CA.outputMembers(of: output))
+        return Set(CA.getArray(AudioObjectID(kAudioObjectSystemObject), kAudioHardwarePropertyProcessObjectList).filter {
             let devices = CA.getArray($0, kAudioProcessPropertyDevices, scope: kAudioObjectPropertyScopeOutput)
-            return !devices.isEmpty && !devices.contains(output)
+            return !devices.isEmpty && !devices.contains(output) && (members.isEmpty || !members.isSubset(of: devices))
         })
+    }
+
+    /// Whether any of these plays on the output Tonal processes. Sound on another device never wakes the route.
+    func hears(_ processes: [AudioObjectID]) -> Bool {
+        processes.contains { !elsewhere.contains($0) && CA.get($0, kAudioProcessPropertyIsRunningOutput, default: UInt32(0)) != 0 }
     }
     private var elsewhere: Set<AudioObjectID> = []
 
@@ -209,8 +221,14 @@ final class AudioEngine: @unchecked Sendable {
         return now != elsewhere ? "processes on other devices \(elsewhere.count) → \(now.count)" : nil
     }
 
-    private var currentOutput: AudioObjectID {
-        CA.getArray(aggregate, kAudioAggregateDevicePropertyActiveSubDeviceList).first ?? CA.defaultOutputDevice
+    private var currentOutput = AudioObjectID(kAudioObjectUnknown)
+
+    /// Puts a running route back to waiting for sound. Once started by the first sound it runs for good, and a running
+    /// route keeps the Mac from going to sleep.
+    func rest() {
+        guard let route, let proc = route.procID else { return }
+        AudioDeviceStop(route.aggregate, proc)
+        if AudioDeviceStart(route.aggregate, proc) != noErr { lastError = "Could not start audio"; stop() }
     }
 
     /// Settings for the running route; no rebuild.
@@ -229,7 +247,7 @@ final class AudioEngine: @unchecked Sendable {
         tapKeys = []
     }
 
-    private static func render(dsp: DSP, tapCount: Int,
+    private static func render(dsp: DSP, map: OutputMap, tapCount: Int,
                                input: UnsafePointer<AudioBufferList>, output: UnsafeMutablePointer<AudioBufferList>) {
         let ins = UnsafeMutableAudioBufferListPointer(UnsafeMutablePointer(mutating: input))
         let outs = UnsafeMutableAudioBufferListPointer(output)
@@ -252,19 +270,13 @@ final class AudioEngine: @unchecked Sendable {
         dsp.finish(frames: frames)
         let s = dsp.output
 
-        if outs.count == 1 {
-            guard let out = outs[0].mData?.assumingMemoryBound(to: Float.self) else { return }
-            for i in 0..<frames {
-                for c in 0..<outChannels {
-                    out[i * outChannels + c] = c < 2 ? s[2 * i + c] : 0
-                }
-            }
-        } else {
-            for (c, buf) in outs.enumerated() {
-                guard let out = buf.mData?.assumingMemoryBound(to: Float.self) else { continue }
-                let n = min(frames, Int(buf.mDataByteSize) / 4)
-                for i in 0..<n { out[i] = c < 2 ? s[2 * i + c] : 0 }
-            }
+        let total = outs.reduce(0) { $0 + Int($1.mNumberChannels) }
+        var first = 0
+        for buf in outs {
+            let channels = Int(buf.mNumberChannels)
+            defer { first += channels }
+            guard channels > 0, let out = buf.mData?.assumingMemoryBound(to: Float.self) else { continue }
+            map.write(s, frames: min(frames, Int(buf.mDataByteSize) / (4 * channels)), to: out, channels: channels, first: first, total: total)
         }
     }
 }

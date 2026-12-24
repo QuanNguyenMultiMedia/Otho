@@ -21,6 +21,14 @@ struct PanelView: View {
                 }
                 .padding(.top, 12)
             }
+            if store.needsPermission {
+                HStack(alignment: .firstTextBaseline) {
+                    Text("Tonal needs permission to record system audio.").font(.callout).fixedSize(horizontal: false, vertical: true)
+                    Spacer()
+                    Button("Open Settings") { NSWorkspace.shared.open(CapturePermission.settingsPage) }.controlSize(.small)
+                }
+                .padding(.top, 12)
+            }
             if case .tasting(let test, let side) = store.listening {
                 TastingView(test: test, side: side).padding(.top, 24)
             } else {
@@ -39,8 +47,17 @@ struct PanelView: View {
         .animation(.easeOut(duration: 0.2), value: naming)
         .animation(.easeOut(duration: 0.2), value: store.expanded)
         .onChange(of: store.outputUID) { selected = nil; naming = false }
-        // Closing the panel mid-comparison must not leave the sound changed.
-        .onDisappear { store.listening = .normal }
+        .background { undoKeys }
+    }
+
+    /// ⌘Z and ⇧⌘Z for the curve; text fields keep theirs.
+    private var undoKeys: some View {
+        Group {
+            Button("Undo", action: store.undo).keyboardShortcut("z", modifiers: .command)
+            Button("Redo", action: store.redo).keyboardShortcut("z", modifiers: [.command, .shift])
+        }
+        .disabled(naming || store.expanded == .headphones || store.listening != .normal)
+        .opacity(0).accessibilityHidden(true)
     }
 
     private var header: some View {
@@ -100,7 +117,7 @@ struct PanelView: View {
             if naming {
                 TextField("Preset name", text: $newName).textFieldStyle(.roundedBorder).onSubmit(commitName)
                     .focused($nameFocused).task { nameFocused = true }
-                Button("Save", action: commitName).disabled(newName.isEmpty)
+                Button("Save", action: commitName).disabled(newName.allSatisfy(\.isWhitespace))
                 Button("Cancel") { naming = false }
             } else {
                 PresetMenu(tone: store.profile.tone, onImport: { selected = nil; store.importPreset() }) { store.profile.tone = $0; selected = nil }.frame(maxWidth: .infinity)
@@ -112,14 +129,14 @@ struct PanelView: View {
     }
 
     private func commitName() {
-        guard !newName.isEmpty else { return }
+        guard !newName.allSatisfy(\.isWhitespace) else { return }
         store.savePreset(as: newName)
         naming = false
     }
 
     private var footer: some View {
         HStack {
-            Toggle("Open at login", isOn: $store.launchAtLogin).toggleStyle(.checkbox)
+            Toggle("Open at login", isOn: Binding(get: { store.launchAtLogin }, set: store.setLaunchAtLogin)).toggleStyle(.checkbox)
             Spacer()
             if let update = store.update { Link("Get \(update)", destination: UpdateCheck.page).font(.callout) }
             Button(store.expanded == .shortcuts ? "Done" : "Shortcuts") { store.expanded = store.expanded == .shortcuts ? nil : .shortcuts }

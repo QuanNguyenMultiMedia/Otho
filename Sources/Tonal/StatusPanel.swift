@@ -1,0 +1,104 @@
+import AppKit
+import SwiftUI
+
+/// The menu bar icon and the panel under it. SwiftUI's `MenuBarExtra` answers only to the mouse: VoiceOver, and opening
+/// the app again when the notch hides the icon, couldn't bring its panel up.
+@MainActor
+final class StatusPanel: NSObject, NSWindowDelegate {
+    private let store: Store
+    private let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
+    private var panel: NSPanel?
+    private var clicks: Any?
+
+    private final class Panel: NSPanel {
+        override var canBecomeKey: Bool { true }
+        override func cancelOperation(_ sender: Any?) { close() }
+    }
+
+    init(store: Store) {
+        self.store = store
+        super.init()
+        guard let button = item.button else { return }
+        button.image = NSImage(systemSymbolName: "slider.vertical.3", accessibilityDescription: "Tonal")
+        button.target = self
+        button.action = #selector(toggle)
+        button.sendAction(on: .leftMouseDown)
+    }
+
+    @objc private func toggle() { panel == nil ? open() : panel?.close() }
+
+    func open() {
+        guard panel == nil else { panel?.makeKeyAndOrderFront(nil); return }
+        guard let icon = item.button?.window, let screen = icon.screen ?? NSScreen.main else { return }
+        let room = screen.visibleFrame
+        store.panelOpened()
+
+        let panel = Panel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        let top = min(icon.frame.minY, room.maxY)
+        let content = PanelFrame(room: top - room.minY) { [weak panel] size in
+            guard let panel else { return }
+            // Under the icon, its top edge staying put; moved in when the screen ends first.
+            let x = max(min(icon.frame.minX, room.maxX - size.width), room.minX)
+            panel.setFrame(NSRect(x: x, y: top - size.height, width: size.width, height: size.height), display: true)
+        } content: {
+            PanelView()
+        }
+        let host = NSHostingView(rootView: content.environmentObject(store))
+        host.sizingOptions = []
+        host.wantsLayer = true
+        host.layer?.cornerRadius = 10
+        host.layer?.masksToBounds = true
+        panel.contentView = host
+        panel.title = "Tonal"
+        panel.level = .popUpMenu
+        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+        panel.backgroundColor = .clear
+        panel.isOpaque = false
+        panel.hasShadow = true
+        panel.isReleasedWhenClosed = false
+        panel.delegate = self
+        self.panel = panel
+        host.layoutSubtreeIfNeeded()
+        panel.makeKeyAndOrderFront(nil)
+        // After the click that opened it, which would clear the highlight.
+        DispatchQueue.main.async { [weak self] in self?.item.button?.highlight(self?.panel != nil) }
+        clicks = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] _ in
+            // The file dialogs run in another process.
+            if NSApp.modalWindow == nil { self?.panel?.close() }
+        }
+    }
+
+    func windowDidResignKey(_ notification: Notification) {
+        DispatchQueue.main.async { [weak self] in
+            if NSApp.modalWindow == nil, NSApp.keyWindow == nil { self?.panel?.close() }
+        }
+    }
+
+    func windowWillClose(_ notification: Notification) {
+        clicks.map(NSEvent.removeMonitor)
+        clicks = nil
+        // Nothing in the panel draws or listens while it is closed.
+        panel?.contentView = nil
+        panel = nil
+        item.button?.highlight(false)
+        store.panelClosed()
+    }
+}
+
+/// The panel's content at its own height, scrolling when the screen is shorter.
+private struct PanelFrame<Content: View>: View {
+    let room: CGFloat
+    let onSize: (CGSize) -> Void
+    @ViewBuilder let content: Content
+    @State private var size: CGSize?
+
+    var body: some View {
+        ScrollView(.vertical) {
+            content.onGeometryChange(for: CGSize.self) { $0.size } action: { size = CGSize(width: $0.width, height: min($0.height, room)) }
+        }
+        .scrollBounceBehavior(.basedOnSize)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(Color(nsColor: .windowBackgroundColor))
+        .onChange(of: size) { if let size { onSize(size) } }
+    }
+}

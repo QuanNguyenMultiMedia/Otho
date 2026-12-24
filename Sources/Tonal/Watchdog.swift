@@ -14,9 +14,45 @@ enum Watchdog {
         return dir.appendingPathComponent("clean-exit-\(pid)")
     }
 
+    /// What the watchdog changed, so the next launch can put it back.
+    private struct Muted: Codable {
+        let device: String
+        /// By channel; empty when the mute switch was used.
+        var volumes: [UInt32: Float32] = [:]
+    }
+    private static var mutedFile: URL { marker(for: 0).deletingLastPathComponent().appendingPathComponent("muted.json") }
+
+    /// Tonal side: once audio runs through Tonal again, a mute left by a crash or Force Quit is lifted.
+    static func undoMute() {
+        guard let data = try? Data(contentsOf: mutedFile) else { return }
+        try? FileManager.default.removeItem(at: mutedFile)
+        guard let m = try? JSONDecoder().decode(Muted.self, from: data),
+              let device = CA.outputDevices.first(where: { CA.getString($0, kAudioDevicePropertyDeviceUID) == m.device }) else { return }
+        if m.volumes.isEmpty { _ = set(device, kAudioDevicePropertyMute, channel: 0, UInt32(0)) }
+        // A volume someone raised since is theirs.
+        for (channel, volume) in m.volumes where volumeOf(device, channel) == 0 {
+            _ = set(device, kAudioDevicePropertyVolumeScalar, channel: channel, volume)
+        }
+        Log.info("lifted the mute left by the last crash")
+    }
+
+    private static func set<T: BitwiseCopyable>(_ device: AudioObjectID, _ selector: AudioObjectPropertySelector, channel: UInt32, _ value: T) -> Bool {
+        var addr = AudioObjectPropertyAddress(mSelector: selector, mScope: kAudioDevicePropertyScopeOutput, mElement: channel)
+        var value = value
+        return AudioObjectHasProperty(device, &addr)
+            && AudioObjectSetPropertyData(device, &addr, 0, nil, UInt32(MemoryLayout<T>.size), &value) == noErr
+    }
+
+    private static func volumeOf(_ device: AudioObjectID, _ channel: UInt32) -> Float32? {
+        var addr = AudioObjectPropertyAddress(mSelector: kAudioDevicePropertyVolumeScalar, mScope: kAudioDevicePropertyScopeOutput, mElement: channel)
+        var value: Float32 = 0, size = UInt32(MemoryLayout<Float32>.size)
+        return AudioObjectHasProperty(device, &addr) && AudioObjectGetPropertyData(device, &addr, 0, nil, &size, &value) == noErr ? value : nil
+    }
+
     /// Tonal side: spawn the watchdog for this process.
     static func spawn() {
         guard let exe = Bundle.main.executablePath else { return }
+        clearOldMarkers()
         let p = Process()
         p.executableURL = URL(fileURLWithPath: exe)
         p.arguments = [flag, String(getpid())]
@@ -25,6 +61,21 @@ enum Watchdog {
             Log.info("watchdog spawned pid=\(p.processIdentifier) guarding pid=\(getpid())")
         } catch {
             Log.error("watchdog failed to spawn: \(error.localizedDescription)")
+        }
+    }
+
+    /// A shutdown can end the watchdog before it takes its marker away. macOS reuses process ids, so a marker left
+    /// behind would one day pass a crash off as a clean exit.
+    private static func clearOldMarkers() {
+        let mine = marker(for: getpid())
+        try? FileManager.default.removeItem(at: mine)
+        let files = (try? FileManager.default.contentsOfDirectory(at: mine.deletingLastPathComponent(),
+                                                                  includingPropertiesForKeys: [.contentModificationDateKey])) ?? []
+        for file in files where file.lastPathComponent.hasPrefix("clean-exit-") {
+            // One written in the last minute may belong to a copy that is quitting right now.
+            guard let written = try? file.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate,
+                  written.timeIntervalSinceNow < -60 else { continue }
+            try? FileManager.default.removeItem(at: file)
         }
     }
 
@@ -37,8 +88,7 @@ enum Watchdog {
     /// Watchdog side: never returns.
     static func run(guarding pid: pid_t) -> Never {
         Log.info("watchdog running, guarding pid=\(pid)")
-        let source = DispatchSource.makeProcessSource(identifier: pid, eventMask: .exit, queue: .main)
-        source.setEventHandler {
+        let ended: @Sendable () -> Void = {
             let m = marker(for: pid)
             if FileManager.default.fileExists(atPath: m.path) {
                 try? FileManager.default.removeItem(at: m)
@@ -49,9 +99,11 @@ enum Watchdog {
             Log.flush()
             exit(0)
         }
+        let source = DispatchSource.makeProcessSource(identifier: pid, eventMask: .exit, queue: .main)
+        source.setEventHandler(handler: ended)
         source.resume()
         // The process may already be gone before the source armed.
-        if kill(pid, 0) != 0 { source.setEventHandler {}; muteOutput(reason: "Tonal pid=\(pid) gone before watchdog armed"); Log.flush(); exit(0) }
+        if kill(pid, 0) != 0 { source.setEventHandler {}; ended() }
         dispatchMain()
     }
 
@@ -59,25 +111,18 @@ enum Watchdog {
     static func muteOutput(reason: String) {
         let device = CA.defaultOutputDevice
         let name = CA.getString(device, kAudioObjectPropertyName) ?? "?"
-        var muted = false
-        var addr = AudioObjectPropertyAddress(mSelector: kAudioDevicePropertyMute, mScope: kAudioDevicePropertyScopeOutput,
-                                              mElement: kAudioObjectPropertyElementMain)
-        var one: UInt32 = 1
-        if AudioObjectHasProperty(device, &addr),
-           AudioObjectSetPropertyData(device, &addr, 0, nil, UInt32(MemoryLayout<UInt32>.size), &one) == noErr {
-            muted = true
-        }
+        // Already muted by its owner: nothing to do, and nothing to lift later.
+        if CA.get(device, kAudioDevicePropertyMute, scope: kAudioDevicePropertyScopeOutput, default: UInt32(0)) != 0 { return }
+        var record = Muted(device: CA.getString(device, kAudioDevicePropertyDeviceUID) ?? "")
+        var muted = set(device, kAudioDevicePropertyMute, channel: 0, UInt32(1))
         if !muted {
             for channel: UInt32 in 0...8 {
-                var a = AudioObjectPropertyAddress(mSelector: kAudioDevicePropertyVolumeScalar,
-                                                   mScope: kAudioDevicePropertyScopeOutput, mElement: channel)
-                var zero: Float32 = 0
-                if AudioObjectHasProperty(device, &a),
-                   AudioObjectSetPropertyData(device, &a, 0, nil, UInt32(MemoryLayout<Float32>.size), &zero) == noErr {
-                    muted = true
-                }
+                guard let was = volumeOf(device, channel), set(device, kAudioDevicePropertyVolumeScalar, channel: channel, Float32(0)) else { continue }
+                record.volumes[channel] = was
+                muted = true
             }
         }
+        if muted { try? JSONEncoder().encode(record).write(to: mutedFile) }
         if muted { Log.error("FAIL-SILENT: muted output '\(name)' — \(reason)") }
         else { Log.error("FAIL-SILENT FAILED: could not mute or zero output '\(name)' — \(reason)") }
     }

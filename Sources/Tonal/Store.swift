@@ -30,7 +30,7 @@ enum Expansion: Equatable {
 
 @MainActor
 final class Store: ObservableObject {
-    @Published var settings: SavedState { didSet { if settings != oldValue { unsaved = true; push() }
+    @Published var settings: SavedState { didSet { if settings != oldValue { unsaved = true; push(); remember(oldValue) }
         if settings.shortcuts != oldValue.shortcuts { registerShortcuts() } } }
     /// The output Tonal is set up for; its profile is what the panel edits.
     @Published private(set) var output = AudioObjectID(kAudioObjectUnknown)
@@ -48,12 +48,9 @@ final class Store: ObservableObject {
     @Published private(set) var faulted = false
     @Published private(set) var apps: [AudioApp] = []
     @Published var error: String?
-    @Published var launchAtLogin = SMAppService.mainApp.status == .enabled {
-        didSet {
-            do { launchAtLogin ? try SMAppService.mainApp.register() : try SMAppService.mainApp.unregister() }
-            catch { self.error = error.localizedDescription }
-        }
-    }
+    @Published private(set) var launchAtLogin = SMAppService.mainApp.status == .enabled
+    /// macOS hasn't let Tonal hear the apps yet. No route runs, so they play as if Tonal weren't there.
+    @Published private(set) var needsPermission = false
 
     let engine = AudioEngine()
     /// The running route's DSP for the panel, which must not read the engine while a rebuild swaps it.
@@ -64,6 +61,7 @@ final class Store: ObservableObject {
     private let isLive: Bool
     private var timer: Timer?
     private var unsaved = false
+    var onPermissionAnswer: (() -> Void)?
 
     init() {
         isLive = NSRunningApplication.runningApplications(withBundleIdentifier: Bundle.main.bundleIdentifier ?? "")
@@ -73,7 +71,13 @@ final class Store: ObservableObject {
         Log.info("launch v\(Bundle.main.infoDictionary?["CFBundleShortVersionString"] ?? "?") live=\(isLive) eq=\(settings.enabled) " +
                  "levels=\(settings.levels) ducks=\(settings.ducks) outputs=\(settings.outputs.count) apps=\(settings.apps.mapValues(\.volume))")
         unsaved = true  // settles settings migrated from 1.0 on the output they were migrated to
-        if isLive { Watchdog.spawn() }
+        if isLive {
+            Watchdog.spawn()
+            let permission = CapturePermission.status
+            needsPermission = permission != .granted
+            // Once refused, macOS answers for the person without asking again.
+            if permission == .unasked { CapturePermission.request { [weak self] in self?.onPermissionAnswer?() } }
+        }
         refreshApps()
         refreshOutputs()
         followOutput()
@@ -146,6 +150,7 @@ final class Store: ObservableObject {
         let uid = CA.getString(device, kAudioDevicePropertyDeviceUID) ?? ""
         guard device != output || uid != outputUID else { return }
         listening = .normal
+        pausedTest = nil
         output = device
         outputUID = uid
         outputName = CA.getString(device, kAudioObjectPropertyName) ?? "Output"
@@ -180,7 +185,9 @@ final class Store: ObservableObject {
         return saved.sameSound(as: p) ? p.name : p.name + " •"
     }
 
-    func savePreset(as name: String) {
+    func savePreset(as typed: String) {
+        let name = typed.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty else { return }
         var p = profile.tone
         p.name = name
         settings.presets.removeAll { $0.name == name }
@@ -188,13 +195,56 @@ final class Store: ObservableObject {
         profile.tone = p
     }
 
+    /// The curve stays on; only its place in the menu goes.
+    func deletePreset(_ name: String) { settings.presets.removeAll { $0.name == name } }
+
+    // MARK: Undo
+
+    private var undone: [Preset] = []
+    private var history: [(output: String, tone: Preset)] = []
+    private var editedAt = Date.distantPast
+    private var stepping = false
+
+    /// One step per drag or pick, not one per mouse move.
+    private func remember(_ old: SavedState) {
+        guard !stepping, let was = old.outputs[outputUID]?.tone ?? (settings.outputs[outputUID] == nil ? nil : .flat),
+              was != profile.tone else { return }
+        if Date().timeIntervalSince(editedAt) > 0.5 { history = history.suffix(99) + [(outputUID, was)] }
+        editedAt = Date()
+        undone = []
+    }
+
+    func undo() {
+        guard let i = history.lastIndex(where: { $0.output == outputUID }) else { return }
+        undone.append(profile.tone)
+        step(to: history.remove(at: i).tone)
+    }
+
+    func redo() {
+        guard let tone = undone.popLast() else { return }
+        history.append((outputUID, profile.tone))
+        step(to: tone)
+    }
+
+    private func step(to tone: Preset) {
+        stepping = true
+        profile.tone = tone
+        stepping = false
+        editedAt = .distantPast
+    }
+
     private func readPreset() -> Preset? {
         let panel = NSOpenPanel()
         panel.allowedContentTypes = [.plainText]
         panel.message = "Choose an AutoEQ ParametricEQ.txt or Equalizer APO file"
         NSApp.activate(ignoringOtherApps: true)
-        guard panel.runModal() == .OK, let url = panel.url,
-              let text = try? String(contentsOf: url, encoding: .utf8) else { return nil }
+        guard panel.runModal() == .OK, let url = panel.url else { return nil }
+        // Room EQ Wizard and Equalizer APO on Windows also write UTF-16 and Latin-1.
+        var encoding = String.Encoding.utf8
+        guard let text = (try? String(contentsOf: url, usedEncoding: &encoding)) ?? (try? String(contentsOf: url, encoding: .isoLatin1)) else {
+            error = "Could not read \(url.lastPathComponent)"
+            return nil
+        }
         let name = url.deletingPathExtension().lastPathComponent.replacingOccurrences(of: " ParametricEQ", with: "")
         guard let p = Preset.parseAutoEQ(text, name: name) else { error = "No filters found in \(url.lastPathComponent)"; return nil }
         return p
@@ -261,6 +311,33 @@ final class Store: ObservableObject {
         }
     }
 
+    // MARK: Panel
+
+    private var pausedTest: Listening?
+
+    func panelOpened() {
+        launchAtLogin = SMAppService.mainApp.status == .enabled
+        if let test = pausedTest { listening = test; pausedTest = nil }
+    }
+
+    /// The comparison must not stay in the ears, but its answers are kept: changing the song closes the panel.
+    func panelClosed() {
+        if case .tasting = listening { pausedTest = listening }
+        listening = .normal
+        if !faulted, !rebuilding { error = engine.lastError }
+    }
+
+    func setLaunchAtLogin(_ on: Bool) {
+        // Opened from the download, macOS runs a temporary copy that is gone at the next login.
+        if on, Bundle.main.bundlePath.contains("/AppTranslocation/") {
+            error = "Move Tonal to the Applications folder first."
+            return
+        }
+        do { on ? try SMAppService.mainApp.register() : try SMAppService.mainApp.unregister() } catch { self.error = error.localizedDescription }
+        if on, SMAppService.mainApp.status == .requiresApproval { error = "Allow Tonal in System Settings › General › Login Items." }
+        launchAtLogin = SMAppService.mainApp.status == .enabled
+    }
+
     // MARK: Listening test
 
     func startTasting() {
@@ -320,7 +397,7 @@ final class Store: ObservableObject {
     private var routeStartedAt = Date.distantPast
 
     private func rebuild() {
-        guard isLive else { return }
+        guard isLive, !needsPermission else { return }
         guard !rebuilding else { rebuildPending = true; return }
         rebuilding = true
         let engine = engine
@@ -337,7 +414,7 @@ final class Store: ObservableObject {
                 signalLogged = false
                 let ms = Int(Date().timeIntervalSince(began) * 1000)
                 if ms > 1000 { Log.warn("engine start took \(ms) ms (coreaudiod slow)") }
-                if !engine.isRunning { scheduleRetry() }
+                if engine.isRunning { Watchdog.undoMute() } else { scheduleRetry() }
                 liveDSP = engine.isRunning ? engine.dsp : nil
                 push()  // whatever changed while the route was being built
                 error = engine.lastError
@@ -353,6 +430,8 @@ final class Store: ObservableObject {
         save()
         followOutput()  // in case the change notification was missed
         guard !rebuilding else { return }
+        checkPermission()
+        guard !needsPermission else { return }
         logDiagnostics()
         guard !faulted, !rebuilding else { return }
         if !engine.isRunning {
@@ -370,6 +449,33 @@ final class Store: ObservableObject {
         }
     }
 
+    /// Follows the switch in System Settings both ways.
+    private func checkPermission() {
+        let missing = CapturePermission.status != .granted
+        guard missing != needsPermission else { return }
+        needsPermission = missing
+        Log.info("audio permission \(missing ? "missing; apps play directly" : "granted")")
+        missing ? onEngine { $0.stop() } : recover("permission granted")
+    }
+
+    /// Runs a change to the route that isn't a rebuild.
+    private func onEngine(_ work: @escaping @Sendable (AudioEngine) -> Void) {
+        rebuilding = true
+        engineQueue.async { [weak self, engine] in
+            work(engine)
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                rebuilding = false
+                routeStartedAt = Date()
+                liveDSP = engine.isRunning ? engine.dsp : nil
+                push()
+                if rebuildPending { rebuildPending = false; rebuild() }
+            }
+        }
+    }
+
+    /// Last moment an app was playing.
+    private var playedAt = Date()
     /// Last moment no app was playing.
     private var restedAt = Date.distantPast
     private var signalLogged = false
@@ -395,16 +501,8 @@ final class Store: ObservableObject {
     /// Fails open: a route whose IOProc never runs still mutes every tapped app, so it is torn down and apps play
     /// to the device directly (without EQ) until the retry lands.
     private func dropStalledRoute() {
-        rebuilding = true
         scheduleRetry()
-        engineQueue.async { [weak self, engine] in
-            engine.stop()
-            DispatchQueue.main.async { [weak self] in
-                guard let self else { return }
-                rebuilding = false
-                if rebuildPending { rebuildPending = false; rebuild() }
-            }
-        }
+        onEngine { $0.stop() }
     }
 
     /// Reads the audio thread's counters once a second, logs anything abnormal, latches faults.
@@ -414,7 +512,12 @@ final class Store: ObservableObject {
         d.callbacks = 0; d.nanEvents = 0; d.limitedSamples = 0; d.shortBuffers = 0
         // A route can start without its IOProc ever firing (seen after coreaudiod stalls): that is silence too.
         // While no app plays, Core Audio doesn't run the route at all; that is rest, not a stall.
-        if !apps.contains(where: \.isPlaying) { restedAt = Date() }
+        if engine.hears(apps.flatMap(\.processes)) { playedAt = Date() } else { restedAt = Date() }
+        if callbacks > 0, Date().timeIntervalSince(playedAt) > 10 {
+            Log.info("nothing has played for 10 s; the route waits for sound")
+            onEngine { $0.rest() }
+            return
+        }
         if engine.isRunning && callbacks == 0 && Date().timeIntervalSince(max(routeStartedAt, restedAt)) > 2 {
             Log.warn("audio thread stalled: 0 callbacks in the last second")
             dropStalledRoute()
@@ -457,6 +560,7 @@ final class Store: ObservableObject {
             let owner = regular.filter {
                 proc.bundleID == $0.bundleIdentifier! || proc.bundleID.hasPrefix($0.bundleIdentifier! + ".")
             }.max { $0.bundleIdentifier!.count < $1.bundleIdentifier!.count }
+                ?? Self.webKitOwner(of: proc)
                 ?? running.first { $0.processIdentifier == proc.pid }
             let key = owner?.bundleIdentifier ?? (proc.bundleID.isEmpty ? "pid:\(proc.pid)" : proc.bundleID)
             var entry = groups[key] ?? (owner, [], false, false)
@@ -468,8 +572,9 @@ final class Store: ObservableObject {
         let found: [AudioApp] = groups.compactMap { key, g in
             guard g.playing || settings.apps[key] != nil else { return nil }
             let fallbackName = Self.processName(g.procs.first) ?? key.split(separator: ".").last.map(String.init) ?? key
-            return AudioApp(key: key, name: g.app?.localizedName ?? fallbackName,
-                            icon: g.app?.icon ?? Self.bundleIcon(g.procs.first),
+            let isPhone = key == "com.apple.TelephonyUtilities"
+            return AudioApp(key: key, name: isPhone ? "Calls" : g.app?.localizedName ?? fallbackName,
+                            icon: isPhone ? NSWorkspace.shared.icon(forFile: "/System/Applications/FaceTime.app") : g.app?.icon ?? Self.bundleIcon(g.procs.first),
                             processes: g.procs, isPlaying: g.playing, isCall: g.playing && g.recording)
         }.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
         guard found != apps else { return }
@@ -477,6 +582,16 @@ final class Store: ObservableObject {
         apps = found
         if case .app(let key) = expanded, !found.contains(where: { $0.key == key }) { expanded = nil }
         if found.filter(\.isCall).map(\.key) != calls { push() }
+    }
+
+    private static let responsiblePID = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "responsibility_get_pid_responsible_for_pid")
+        .map { unsafeBitCast($0, to: (@convention(c) (pid_t) -> pid_t).self) }
+
+    /// Safari and every other WebKit app play through a helper of Apple's that carries no trace of them but this.
+    private static func webKitOwner(of proc: AudioProcess) -> NSRunningApplication? {
+        guard proc.bundleID.hasPrefix("com.apple.WebKit."), let pid = responsiblePID?(proc.pid), pid > 0, pid != proc.pid,
+              let app = NSRunningApplication(processIdentifier: pid), app.bundleIdentifier != nil else { return nil }
+        return app
     }
 
     /// Executable name for processes with no app bundle (afplay, CLI players, simulator apps).
