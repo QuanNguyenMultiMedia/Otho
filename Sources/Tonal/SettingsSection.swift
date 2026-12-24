@@ -11,15 +11,15 @@ struct SettingsSection: View {
     var body: some View {
         VStack(alignment: .leading, spacing: Look.near) {
             Group {
-                Toggle("Even loudness", isOn: $store.settings.levels)
-                Toggle("Lower during calls", isOn: $store.settings.ducks)
+                Toggle("Even out loud and quiet audio", isOn: $store.settings.levels)
+                Toggle("Lower other apps during calls", isOn: $store.settings.ducks)
                 Toggle("Open at login", isOn: Binding(get: { store.launchAtLogin }, set: store.setLaunchAtLogin))
             }
             .toggleStyle(DotSwitch())
-            Color.clear.frame(height: 0)
-            row("Equalizer on or off", .toggle)
-            row("Next preset", .nextPreset)
-            row("Original while held", .original)
+            Text("Keyboard shortcuts").font(.otho(.small)).foregroundStyle(Color.soft).padding(.top, Look.near).accessibilityAddTraits(.isHeader)
+            row("Turn EQ on or off", .toggle)
+            row("Next sound", .nextPreset)
+            row("Hold to hear without EQ", .original)
         }
         .animation(Motion.quick, value: recording)
         .animation(Motion.quick, value: store.settings.shortcuts)
@@ -36,7 +36,7 @@ struct SettingsSection: View {
                 Button { store.settings.shortcuts[action] = nil } label: { Image(systemName: "xmark").font(.system(size: 10, weight: .semibold)).frame(width: 24, height: 24) }
                     .buttonStyle(Press()).accessibilityLabel("Remove shortcut")
             }
-            Button(recording == action ? "Press keys" : shortcut?.label ?? "Record") { recording == action ? stop() : start(action) }.buttonStyle(Word(chosen: recording == action))
+            Button(recording == action ? "Press keys" : shortcut?.label ?? "Set keys") { recording == action ? stop() : start(action) }.buttonStyle(Word(chosen: recording == action))
         }
         .frame(height: 20)
     }

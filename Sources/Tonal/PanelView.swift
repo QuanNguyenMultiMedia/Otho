@@ -141,7 +141,7 @@ struct CompareButton: View {
             .gesture(DragGesture(minimumDistance: 0)
                 .onChanged { _ in if !isHeld { store.listening = .original } }
                 .onEnded { _ in store.listening = .normal })
-            .help("Hold to hear the original")
+            .help("Hold to hear without EQ")
             .accessibilityElement()
             .accessibilityLabel("Original")
             .accessibilityAddTraits(.isButton)
