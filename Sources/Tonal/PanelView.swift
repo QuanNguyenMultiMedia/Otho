@@ -6,6 +6,7 @@ struct PanelView: View {
     @State var selected: UUID?
     @State var naming = false
     @State var picking = false
+    var isAdding = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -15,7 +16,7 @@ struct PanelView: View {
             } else {
                 ToneEditor(tone: store.profile.tone, foundation: store.profile.foundation, live: store.liveDSP,
                            isDimmed: !store.settings.enabled || store.listening != .normal, selected: $selected.animation(Motion.reveal), picking: $picking.animation(Motion.reveal),
-                           onImport: { withAnimation(Motion.reveal) { selected = nil }; store.importPreset() }, naming: $naming) { store.profile.tone = $0 }
+                           onImport: { withAnimation(Motion.reveal) { selected = nil }; store.importPreset() }, naming: $naming, isAdding: isAdding) { store.profile.tone = $0 }
                     // Whole until the test covers it, and there again under the test, so the head they share never dims.
                     .transition(.asymmetric(insertion: .identity, removal: .opacity.animation(.linear(duration: 0.01).delay(0.15))))
             }

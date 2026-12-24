@@ -8,6 +8,7 @@ enum Snapshot {
     nonisolated static func runIfAsked() {
         let args = CommandLine.arguments
         if let i = args.firstIndex(of: "--snapshot"), i + 1 < args.count { MainActor.assumeIsolated { render(to: URL(fileURLWithPath: args[i + 1])) } }
+        if args.contains("--keys") { MainActor.assumeIsolated { pressKeys() } }
         if let i = args.firstIndex(of: "--motion"), i + 1 < args.count { MainActor.assumeIsolated { film(to: URL(fileURLWithPath: args[i + 1])) } }
     }
 
@@ -17,7 +18,7 @@ enum Snapshot {
             for dark in [true, false] {
                 let store = makeStore()
                 prepare(store)
-                let host = NSHostingView(rootView: PanelView(selected: name == "bands" ? store.profile.tone.bands.last?.id : nil, naming: name == "naming", picking: name == "sounds").environmentObject(store).environment(\.controlActiveState, .key).background(Color.ground))
+                let host = NSHostingView(rootView: PanelView(selected: name == "bands" ? store.profile.tone.bands.last?.id : nil, naming: name == "naming", picking: name == "sounds", isAdding: name == "adding").environmentObject(store).environment(\.controlActiveState, .key).background(Color.ground))
                 host.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
                 let window = NSWindow(contentRect: .init(origin: .init(x: -5000, y: -5000), size: host.fittingSize),
                                       styleMask: .borderless, backing: .buffered, defer: false)
@@ -53,6 +54,37 @@ enum Snapshot {
         rep.size = host.bounds.size
         host.cacheDisplay(in: host.bounds, to: rep)
         try? rep.representation(using: .png, properties: [:])?.write(to: file)
+    }
+
+    /// `--keys`: presses keys in the real panel, off the screen, and says what they did to the curve.
+    private static func pressKeys() {
+        _ = NSApplication.shared
+        let store = makeStore(), room = NSRect(x: -6000, y: -6000, width: 2000, height: 1600)
+        let panel = StatusPanel.makePanel(store: store, left: room.minX, top: room.maxY, room: room)
+        panel.isFilmed = true
+        panel.orderFrontRegardless()
+        RunLoop.main.run(until: Date().addingTimeInterval(1))
+        var failed = false
+        func press(_ name: String, _ code: UInt16, _ text: String, _ flags: NSEvent.ModifierFlags = [], _ isRight: (_ old: [Band], _ new: [Band]) -> Bool) {
+            let old = store.profile.tone.bands
+            for type in [NSEvent.EventType.keyDown, .keyUp] {
+                NSEvent.keyEvent(with: type, location: .zero, modifierFlags: flags, timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: panel.windowNumber,
+                                 context: nil, characters: text, charactersIgnoringModifiers: text, isARepeat: false, keyCode: code).map(panel.sendEvent)
+            }
+            RunLoop.main.run(until: Date().addingTimeInterval(0.6))
+            let ok = isRight(old, store.profile.tone.bands)
+            failed = failed || !ok
+            print(ok ? "ok  " : "FAIL", name)
+        }
+        press("Tab selects the first point", 48, "\t") { $0 == $1 }
+        press("Right moves it", 124, "\u{F703}", [.function, .numericPad]) { $1[0].frequency > $0[0].frequency }
+        press("Left moves it back", 123, "\u{F702}", [.function, .numericPad]) { $1[0].frequency < $0[0].frequency }
+        press("Up raises it", 126, "\u{F700}", [.function, .numericPad]) { $1[0].gain > $0[0].gain }
+        press("Shift Down lowers it a little", 125, "\u{F701}", [.shift, .function, .numericPad]) { $1[0].gain < $0[0].gain && $1[0].gain > $0[0].gain - 0.4 }
+        press("Tab goes to the second", 48, "\t") { $0 == $1 }
+        press("Shift Tab goes back", 48, "\u{19}", .shift) { $0 == $1 }
+        press("Delete removes the first", 51, "\u{7F}") { Array($0.dropFirst()) == $1 }
+        exit(failed ? 1 : 0)
     }
 
     /// `--motion <folder>`: the real panel, off the screen, changing; a picture every few hundredths of a second.
@@ -124,6 +156,7 @@ enum Snapshot {
             s.settings.presets = [warm, long]
             s.profile.tone = long
         }),
+        ("adding", { _ in }),
         ("off", { $0.settings.enabled = false }),
         ("naming", { _ in }),
         ("output", { $0.expanded = .output; $0.profile.stage.crossfeed = true }),

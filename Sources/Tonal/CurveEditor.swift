@@ -12,9 +12,14 @@ struct CurveEditor: View {
     /// Out of the sound: the form loses its colour.
     var isDimmed = false
     @Binding var selected: UUID?
+    /// The pointer is on the button that adds a point: its place shows.
+    var isAdding = false
     let onChange: (Preset) -> Void
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @FocusState private var hasKeys: Bool
+    /// Where the pointer is on the graph.
+    @State private var over: CGPoint?
     @State private var analyzer = SpectrumAnalyzer()
     @State private var drag: Drag?
     @State private var hovered: UUID?
@@ -56,15 +61,74 @@ struct CurveEditor: View {
                     Text(freq < 1000 ? "\(Int(freq))" : "\(Int(freq / 1000))k").font(.otho(.small)).foregroundStyle(Color.soft)
                         .position(x: axis(size.width).x(freq), y: size.height + scaleHeight - 6).accessibilityHidden(true)
                 }
+                if let place = place(size, range) { ghost(place, size, range) }
                 ForEach(tone.bands) { band in handle(band, size, range) }
             }
+            .contentShape(Rectangle())
+            .onContinuousHover { if case .active(let point) = $0 { over = point } else { over = nil } }
+            .onTapGesture {
+                guard over != nil, let place = place(size, range) else { return }
+                selected = tone.adding(at: place, onChange)
+            }
         }
-        .onAppear { withAnimation(Motion.swing) { isRisen = true } }
+        .focusable(interactions: .edit)
+        .focusEffectDisabled()
+        .focused($hasKeys)
+        .onKeyPress(keys: [.leftArrow, .rightArrow, .upArrow, .downArrow, .delete, "\u{7F}", .deleteForward, .tab, "\u{19}"], action: press)
+        .onChange(of: selected) { if selected != nil { hasKeys = true } }
+        .onAppear {
+            withAnimation(Motion.swing) { isRisen = true }
+            hasKeys = true
+        }
+    }
+
+    /// The frequency a click would add a point at: under the pointer when it is on the curve, or the button's own choice.
+    private func place(_ size: CGSize, _ range: Double) -> Double? {
+        guard drag == nil, tone.bands.count < Preset.maxBands else { return nil }
+        if isAdding { return Curve.openFrequency(among: tone.bands) }
+        guard let over, hovered == nil else { return nil }
+        let frequency = axis(size.width).frequency(over.x).rounded()
+        return abs(y(level(at: frequency), size.height, range) - over.y) < 16 ? frequency : nil
+    }
+
+    private func level(at frequency: Double) -> Double { Curve.response(Curve.heard(tone.bands, in: .both), at: frequency) }
+
+    /// The point that isn't there yet, with the plus of the button that adds it.
+    private func ghost(_ frequency: Double, _ size: CGSize, _ range: Double) -> some View {
+        Circle().fill(Color.ground)
+            .overlay(Circle().strokeBorder(Color.ink, lineWidth: 1.5))
+            .overlay { Plus().stroke(Color.ink, lineWidth: 1.5).frame(width: 8, height: 8) }
+            .frame(width: 22, height: 22)
+            .position(x: axis(size.width).x(frequency), y: y(level(at: frequency), size.height, range))
+            .allowsHitTesting(false).accessibilityHidden(true)
+    }
+
+    /// Arrows move the selected point, finely with Shift; Delete removes it; Tab goes to the next one.
+    private func press(_ key: KeyPress) -> KeyPress.Result {
+        if key.key == .tab || key.key == "\u{19}" {
+            let order = tone.bands.sorted { $0.frequency < $1.frequency }, isBack = key.modifiers.contains(.shift)
+            let next = order.firstIndex { $0.id == selected }.map { $0 + (isBack ? -1 : 1) } ?? (isBack ? order.count - 1 : 0)
+            guard order.indices.contains(next) else { return .ignored }
+            selected = order[next].id
+            return .handled
+        }
+        guard let i = tone.bands.firstIndex(where: { $0.id == selected }) else { return .ignored }
+        let band = tone.bands[i], level = Curve.level(band: band.id, in: tone.bands), isFine = key.modifiers.contains(.shift)
+        // A twelfth of an octave, or an eighth of that.
+        let ratio = pow(2, isFine ? 1.0 / 96 : 1.0 / 12), step = isFine ? 0.1 : 0.5
+        switch key.key {
+        case .leftArrow: move(band.id, to: max(min((band.frequency / ratio).rounded(), band.frequency - 1), 20), level: level)
+        case .rightArrow: move(band.id, to: min(max((band.frequency * ratio).rounded(), band.frequency + 1), 20000), level: level)
+        case .upArrow: move(band.id, to: band.frequency, level: level + step)
+        case .downArrow: move(band.id, to: band.frequency, level: level - step)
+        default: selected = nil; tone.removing(band.id, onChange)
+        }
+        return .handled
     }
 
     private func handle(_ band: Band, _ size: CGSize, _ range: Double) -> some View {
         let isSel = band.id == selected
-        let level = !isRisen ? 0 : tone.bands.firstIndex { $0.id == band.id }.map { Curve.level(band: $0, in: tone.bands) } ?? 0
+        let level = !isRisen ? 0 : Curve.level(band: band.id, in: tone.bands)
         let center = CGPoint(x: axis(size.width).x(band.frequency), y: y(level, size.height, range))
         return Circle()
             .fill(isSel ? Color.ground : Color.ink)
@@ -82,6 +146,7 @@ struct CurveEditor: View {
                     // Once: opening the band's numbers is animated, following the pointer is not.
                     if selected != band.id { selected = band.id }
                     guard let pointer else { return }
+                    hasKeys = true
                     guard let drag else { drag = Drag(range: range, handle: center, pointer: pointer); return }
                     let dx = pointer.x - drag.pointer.x, dy = pointer.y - drag.pointer.y
                     guard hypot(dx, dy) > 1 else { return }
@@ -161,12 +226,10 @@ struct BandControls: View {
                 }
                 Spacer(minLength: 0)
                 Button("Remove") {
-                    var p = tone
-                    p.bands.removeAll { $0.id == band.id }
                     selected = nil
-                    withAnimation(Motion.swing) { onChange(p) }
+                    tone.removing(band.id, onChange)
                 }
-                .buttonStyle(Word(quiet: true)).accessibilityLabel("Remove band")
+                .buttonStyle(Word(quiet: true)).accessibilityLabel("Remove point")
             }
         }
     }
@@ -219,24 +282,50 @@ private struct TypedNumber: ParseableFormatStyle {
     func format(_ value: Double) -> String { style.format(value) }
 }
 
-struct AddBandButton: View {
+private extension Curve {
+    static func level(band id: UUID, in bands: [Band]) -> Double { bands.firstIndex { $0.id == id }.map { level(band: $0, in: bands) } ?? 0 }
+}
+
+@MainActor private extension Preset {
+    /// A new point on the curve as it is, so nothing is heard until it moves.
+    func adding(at frequency: Double, _ onChange: (Preset) -> Void) -> UUID {
+        let band = Band(kind: .peak, frequency: frequency, gain: 0, q: 1)
+        var p = self
+        p.bands.append(band)
+        withAnimation(Motion.swing) { onChange(p) }
+        return band.id
+    }
+
+    func removing(_ id: UUID, _ onChange: (Preset) -> Void) {
+        var p = self
+        p.bands.removeAll { $0.id == id }
+        withAnimation(Motion.swing) { onChange(p) }
+    }
+}
+
+private struct Plus: Shape {
+    func path(in r: CGRect) -> Path {
+        Path { $0.move(to: .init(x: r.midX, y: r.minY)); $0.addLine(to: .init(x: r.midX, y: r.maxY)); $0.move(to: .init(x: r.minX, y: r.midY)); $0.addLine(to: .init(x: r.maxX, y: r.midY)) }
+    }
+}
+
+/// Shows the new point's place on the curve while the pointer is on it.
+struct AddPointButton: View {
     let tone: Preset
     @Binding var selected: UUID?
+    @Binding var isAdding: Bool
     let onChange: (Preset) -> Void
 
     var body: some View {
         if tone.bands.count < Preset.maxBands {
-            Button {
-                let band = Band(kind: .peak, frequency: Curve.openFrequency(among: tone.bands), gain: 0, q: 1)
-                var p = tone
-                p.bands.append(band)
-                withAnimation(Motion.swing) { onChange(p) }
-                selected = band.id
-            } label: {
-                Path { $0.move(to: .init(x: 8, y: 0)); $0.addLine(to: .init(x: 8, y: 16)); $0.move(to: .init(x: 0, y: 8)); $0.addLine(to: .init(x: 16, y: 8)) }
-                    .stroke(Color.ink, lineWidth: 1.5).frame(width: 16, height: 16).frame(width: 28, height: 28, alignment: .trailing)
+            Button("Add point") {
+                isAdding = false
+                selected = tone.adding(at: Curve.openFrequency(among: tone.bands), onChange)
             }
-                .buttonStyle(Press()).help("Add band").accessibilityLabel("Add band")
+            .buttonStyle(Word())
+            .frame(minHeight: 28)
+            .onHover { isAdding = $0 }
+            .onDisappear { isAdding = false }
         }
     }
 }
@@ -256,6 +345,7 @@ struct ToneEditor: View {
     /// Set for the master curve, which adds its head and words. True while the preset is being named; the name turns
     /// into a field where it stands.
     var naming: Binding<Bool>?
+    @State var isAdding = false
     let onChange: (Preset) -> Void
 
     var body: some View {
@@ -267,7 +357,7 @@ struct ToneEditor: View {
                 } else {
                     menu
                     Spacer(minLength: 0)
-                    AddBandButton(tone: tone, selected: $selected, onChange: onChange)
+                    AddPointButton(tone: tone, selected: $selected, isAdding: $isAdding, onChange: onChange)
                 }
             }
             .padding(.horizontal, Look.inset)
@@ -281,7 +371,7 @@ struct ToneEditor: View {
                 .padding(.horizontal, Look.inset).padding(.top, Look.apart).padding(.bottom, Look.apart - Look.near)
                 .transition(Motion.opening)
             }
-            CurveEditor(tone: tone, foundation: foundation, live: live, isDimmed: isDimmed, selected: $selected, onChange: onChange)
+            CurveEditor(tone: tone, foundation: foundation, live: live, isDimmed: isDimmed, selected: $selected, isAdding: isAdding, onChange: onChange)
                 .frame(height: height).padding(.top, Look.near)
             if let band = tone.bands.first(where: { $0.id == selected }) {
                 BandControls(tone: tone, band: band, selected: $selected, onChange: onChange).padding(.horizontal, Look.inset).padding(.top, Look.apart)
@@ -297,7 +387,7 @@ struct ToneEditor: View {
                 CompareButton()
                 Button("Save") { naming.wrappedValue = true }.buttonStyle(Word()).accessibilityLabel("Save as preset")
                 Spacer(minLength: 0)
-                AddBandButton(tone: tone, selected: $selected, onChange: onChange)
+                AddPointButton(tone: tone, selected: $selected, isAdding: $isAdding, onChange: onChange)
             }
         }
     }
