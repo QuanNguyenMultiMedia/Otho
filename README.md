@@ -5,45 +5,43 @@
   </picture>
 </p>
 
-<h3 align="center">A menu bar equalizer for Mac</h3>
+Otho is an equalizer for the Mac menu bar. It works on everything you play, and every app gets its own volume.
 
-<p align="center">
-  <a href="https://github.com/QuanNguyenMultiMedia/Tonal/releases/latest/download/Otho.zip"><b>Download Otho</b></a>
-  <br>
-  <sub>Free, for macOS 15 or later</sub>
-</p>
-
-<br>
+**[Download Otho](https://github.com/QuanNguyenMultiMedia/Tonal/releases/latest/download/Otho.zip)** (free, macOS 15 or later)
 
 <p align="center">
   <img src="art/panel.png" alt="The Otho panel in light and dark: an equalizer curve over the live spectrum, the output and headphone correction, the volume, and faders for FaceTime, Music and Safari" width="840">
 </p>
 
-<br>
+## Using it
 
-Otho changes the sound of everything your Mac plays, whichever app it comes from. Click the icon in the menu bar and drag the points on the curve, or start from a preset.
+Click the head in the menu bar and drag the points on the curve. You can have up to 32 of them: bells, shelves, cuts and notches, on both ears or just one.
 
-- **A full parametric equalizer.** Up to 32 bands per curve: bells, shelves, low and high cuts, and notches. Any band can work on both ears or just one. The live spectrum runs behind the curve.
-- **Each output keeps its own sound.** Headphones and speakers each have their own curve, volume and balance, and Otho switches when you do. Click the output's name to change it, or to turn on mono or crossfeed.
-- **Headphone correction.** Search about 6,000 models and Otho applies the matching [AutoEQ](https://github.com/jaakkopasanen/AutoEq) profile. You can also import and export `ParametricEQ.txt` files.
-- **Personal curve.** Play some music and pick between A and B a few times. Otho builds a curve from what you prefer. It isn't a hearing test.
-- **Apps.** Every app has its own volume and equalizer. Otho can also bring all apps to an even loudness, and turn the others down while someone speaks on a call.
-- **Original.** Hold the button to hear the sound without the equalizer, at the same loudness.
-- **Shortcuts.** Set your own keys to turn the equalizer on or off, move to the next preset, or hear the original.
+Your headphones and speakers each keep their own curve and volume. Search for your headphones by model and Otho adds their [AutoEQ](https://github.com/jaakkopasanen/AutoEq) correction under your curve. The list has about 6,000.
+
+Under Personal curve, Tune plays your music two ways and asks which you prefer. After a few rounds you have a curve of your own.
+
+Hold Original to hear the sound without the equalizer, at the same loudness.
+
+Click an app's small curve to give that app its own equalizer. Click the output's name for balance, mono and crossfeed. Settings has keyboard shortcuts, and switches to even out loud and quiet apps and to turn everything else down during a call.
+
+Curves import and export as `ParametricEQ.txt`.
 
 ## Installing
 
-Unzip the download, drag Otho to your Applications folder and open it. macOS will block it the first time because the app isn't notarized by Apple. To let it through, open System Settings, go to Privacy & Security, scroll down and click **Open Anyway**.
+Unzip it, move Otho to Applications and open it. Apple hasn't notarized it, so macOS will refuse the first time. Go to System Settings, Privacy & Security, and click Open Anyway.
 
-Otho will then ask for permission to record system audio. It needs this to change the sound. It doesn't save the audio or send it anywhere. Otho only goes online for three things, all on GitHub: the headphone list, the profile you pick, and a daily check for a new version.
+macOS then asks to let Otho record system audio, and asks again after each update. Otho needs this to reach the sound. It doesn't save or send any of it. It goes online only to GitHub, for the headphone list and profiles and to check for a new version once a day.
 
-When a new version is out, a link to it appears at the bottom of the panel. macOS asks for the audio permission again after an update. If there's no sound or no effect, remove Otho from the list in System Settings, Privacy & Security, Screen & System Audio Recording, and open it again.
+If you had Tonal, that was Otho's name up to 1.3. Quit it and put it in the Trash first. Your settings carry over.
 
-If Otho crashes, it mutes your Mac. Without that, every app would jump back to full volume at once. Reopen Otho and the sound comes back.
+## If the sound stops
 
-Otho was called Tonal up to 1.3. To move over, quit Tonal, put it in the Trash and open Otho. Your settings carry over.
+Open Otho again. If it crashes, it leaves the Mac muted so that nothing jumps to full volume.
 
-## Building from source
+If that doesn't help, remove Otho from Screen & System Audio Recording in System Settings, Privacy & Security, then open it and allow it again.
+
+## Building
 
 You need Xcode 16 or later.
 
@@ -53,9 +51,9 @@ cd Tonal
 TONAL_SIGN_ID=- ./install.sh
 ```
 
-The script builds the app, copies it to Applications and opens it. If you have an Apple Development certificate, run `./install.sh` on its own. Otherwise macOS asks for the audio permission again after every build.
+This also installs and opens the app. With an Apple Development certificate, leave out `TONAL_SIGN_ID=-` and macOS won't ask for the audio permission after every build.
 
-Otho gets its audio from Core Audio process taps, so it doesn't install a driver. That code is in [`AudioEngine.swift`](Sources/Tonal/AudioEngine.swift), and the sound processing is in [`TonalCore`](Sources/TonalCore). `swift test` checks it without playing anything.
+There's no audio driver. Otho uses Core Audio process taps, in [`AudioEngine.swift`](Sources/Tonal/AudioEngine.swift). The filters are in [`TonalCore`](Sources/TonalCore), and `swift test` checks them without playing anything.
 
 ## License
 
