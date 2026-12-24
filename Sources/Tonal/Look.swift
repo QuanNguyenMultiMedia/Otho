@@ -179,25 +179,6 @@ struct Fader: View {
     }
 }
 
-/// A menu that shows as its current choice, with a small chevron.
-struct ChoiceMenu<Items: View>: View {
-    let title: String
-    var font = Font.otho(.body)
-    var lines = 1
-    @ViewBuilder let items: Items
-
-    var body: some View {
-        Menu { items } label: {
-            HStack(spacing: 6) {
-                Text(title).font(font).lineLimit(lines).minimumScaleFactor(lines > 1 ? 0.7 : 1).multilineTextAlignment(.leading)
-                Image(systemName: "chevron.down").font(.system(size: 9, weight: .semibold)).foregroundStyle(Color.soft).accessibilityHidden(true)
-            }
-            .contentShape(Rectangle())
-        }
-        .menuStyle(.button).buttonStyle(Press()).menuIndicator(.hidden)
-    }
-}
-
 extension View {
     /// A text field as a ruled line.
     func ruled(_ rule: Color) -> some View {

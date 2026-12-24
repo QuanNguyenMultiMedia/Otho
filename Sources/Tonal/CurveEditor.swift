@@ -341,6 +341,8 @@ struct ResponseMark: View {
     var middle = 0.5
     /// Steps to average on each side. Ten bands are too many bumps for a mark this small.
     var blur = 0
+    /// Filled down to the foot, as a solid block with the curve for its top.
+    var isForm = false
 
     var body: some View {
         Canvas { ctx, size in
@@ -354,7 +356,18 @@ struct ResponseMark: View {
                 let t = Double(i) / Double(steps), db = near.reduce(0, +) / Double(near.count)
                 return CGPoint(x: line / 2 + (size.width - line) * t, y: min(max(size.height * middle - half * db / range, line / 2), size.height - line / 2))
             }
-            ctx.stroke(Path { $0.addLines(points) }, with: .color(color), style: StrokeStyle(lineWidth: line, lineCap: .round, lineJoin: .round))
+            guard isForm else {
+                ctx.stroke(Path { $0.addLines(points) }, with: .color(color), style: StrokeStyle(lineWidth: line, lineCap: .round, lineJoin: .round))
+                return
+            }
+            ctx.fill(Path { path in
+                path.move(to: CGPoint(x: 0, y: size.height))
+                path.addLine(to: CGPoint(x: 0, y: points[0].y))
+                points.forEach { path.addLine(to: $0) }
+                path.addLine(to: CGPoint(x: size.width, y: points[steps].y))
+                path.addLine(to: CGPoint(x: size.width, y: size.height))
+                path.closeSubpath()
+            }, with: .color(color))
         }
     }
 }
@@ -383,12 +396,15 @@ struct AddBandButton: View {
 
 /// The preset's name, the curve, and the numbers of the selected band.
 struct ToneEditor: View {
+    @EnvironmentObject var store: Store
     let tone: Preset
     var foundation: [Band] = []
     var live: DSP?
     var isDimmed = false
     var height: CGFloat = 232
     @Binding var selected: UUID?
+    /// True while the sounds are laid out under the curve. A selected band takes their place.
+    @Binding var picking: Bool
     var onImport: (() -> Void)?
     /// Set for the master curve, which adds its head and words. True while the preset is being named; the name turns
     /// into a field where it stands.
@@ -413,9 +429,17 @@ struct ToneEditor: View {
                 .frame(height: height).padding(.top, Look.near)
             if let band = tone.bands.first(where: { $0.id == selected }) {
                 BandControls(tone: tone, band: band, selected: $selected, onChange: onChange).padding(.horizontal, Look.inset).padding(.top, Look.apart)
+            } else if picking {
+                SoundPicker(tone: tone, onImport: onImport) { next in
+                    // The curve swings over to the new sound.
+                    withAnimation(reduceMotion ? nil : .spring(duration: 0.45, bounce: 0.3)) { onChange(next) }
+                }
+                .padding(.horizontal, Look.inset).padding(.top, Look.apart)
+                .transition(.opacity)
             }
         }
         .animation(.easeOut(duration: 0.2), value: selected)
+        .animation(.easeOut(duration: 0.2), value: picking)
     }
 
     private func title(_ naming: Binding<Bool>) -> some View {
@@ -430,12 +454,21 @@ struct ToneEditor: View {
         }
     }
 
+    /// The sound's name, which opens the others.
     private var menu: some View {
-        PresetMenu(tone: tone, isMain: naming != nil, onImport: onImport) { next in
+        let isMain = naming != nil, isOpen = picking && selected == nil, name = store.displayName(tone)
+        return Button {
+            picking = !isOpen
             selected = nil
-            // The curve swings over to the new sound.
-            withAnimation(reduceMotion ? nil : .spring(duration: 0.45, bounce: 0.3)) { onChange(next) }
+        } label: {
+            HStack(spacing: Look.tight) {
+                // Only the panel's own sound may take a second line.
+                Text(name).font(.otho(isMain ? .display : .lead, bold: true)).lineLimit(isMain ? 2 : 1).minimumScaleFactor(isMain ? 0.7 : 1).multilineTextAlignment(.leading)
+                Image(systemName: "chevron.down").font(.system(size: 11, weight: .semibold)).foregroundStyle(Color.soft)
+                    .rotationEffect(.degrees(isOpen ? 180 : 0)).accessibilityHidden(true)
+            }
         }
+        .buttonStyle(Press()).accessibilityLabel("Sound: \(name)").accessibilityHint(isOpen ? "Closes the sounds" : "Shows the sounds")
     }
 }
 
@@ -472,25 +505,60 @@ private struct PresetName: View {
     }
 }
 
-struct PresetMenu: View {
+/// Every sound as the form it makes. It stays open while sounds are tried, and the curve above follows each one.
+struct SoundPicker: View {
     @EnvironmentObject var store: Store
     let tone: Preset
-    /// The panel's own sound, whose name may take a second line, or an app's.
-    let isMain: Bool
     var onImport: (() -> Void)?
     let onPick: (Preset) -> Void
 
+    private var saved: [Preset] { store.settings.presets }
+
     var body: some View {
-        ChoiceMenu(title: store.displayName(tone), font: .otho(isMain ? .display : .lead, bold: true), lines: isMain ? 2 : 1) {
-            Section("Built-in") { ForEach(Preset.builtIn) { p in Button(p.name) { onPick(p) } } }
-            if !store.settings.presets.isEmpty {
-                Section("Saved") { ForEach(store.settings.presets) { p in Button(p.name) { onPick(p) } } }
+        VStack(alignment: .leading, spacing: Look.apart) {
+            // A saved sound takes the place of a built-in one with its name.
+            grid(Preset.builtIn.filter { sound in !saved.contains { $0.name == sound.name } })
+            if !saved.isEmpty { grid(saved) }
+            HStack(spacing: Look.apart) {
+                if let onImport { Button("Import file…", action: onImport) }
+                Button("Export…") { store.exportPreset(tone) }
+                Spacer(minLength: 0)
+                if saved.contains(where: { $0.name == tone.name }) {
+                    Button("Delete") { store.deletePreset(tone.name) }.accessibilityLabel("Delete \(tone.name)")
+                }
             }
-            if store.settings.presets.contains(where: { $0.name == tone.name }) {
-                Button("Delete “\(tone.name)”") { store.deletePreset(tone.name) }
-            }
-            if let onImport { Button("Import file…", action: onImport) }
-            Button("Export…") { store.exportPreset(tone) }
+            .buttonStyle(Word(quiet: true))
         }
+    }
+
+    private func grid(_ sounds: [Preset]) -> some View {
+        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: Look.near, alignment: .topLeading), count: 3), alignment: .leading, spacing: Look.apart) {
+            ForEach(sounds, id: \.name) { sound in
+                SoundTile(sound: sound, isChosen: sound.name == tone.name) { onPick(sound) }
+            }
+        }
+    }
+}
+
+private struct SoundTile: View {
+    let sound: Preset
+    let isChosen: Bool
+    let pick: () -> Void
+    @State private var isOver = false
+
+    var body: some View {
+        Button(action: pick) {
+            VStack(alignment: .leading, spacing: Look.tight) {
+                ResponseMark(bands: sound.bands, range: 10, color: isChosen ? .signal : isOver ? .ink : .off, line: 0, blur: 6, isForm: true)
+                    .frame(height: 48)
+                Text(sound.name).font(.otho(.body, bold: isChosen)).foregroundStyle(isChosen ? Color.signal : .ink)
+                    .lineLimit(2).lineSpacing(3).multilineTextAlignment(.leading)
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { isOver = $0 }
+        .animation(.easeOut(duration: 0.12), value: isOver)
+        .accessibilityLabel(sound.name).accessibilityAddTraits(isChosen ? .isSelected : [])
     }
 }

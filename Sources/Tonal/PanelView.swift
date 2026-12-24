@@ -5,6 +5,7 @@ struct PanelView: View {
     @EnvironmentObject var store: Store
     @State var selected: UUID?
     @State var naming = false
+    @State var picking = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -13,7 +14,7 @@ struct PanelView: View {
                 TastingView(test: test, side: side)
             } else {
                 ToneEditor(tone: store.profile.tone, foundation: store.profile.foundation, live: store.liveDSP,
-                           isDimmed: !store.settings.enabled || store.listening != .normal, selected: $selected,
+                           isDimmed: !store.settings.enabled || store.listening != .normal, selected: $selected, picking: $picking,
                            onImport: { selected = nil; store.importPreset() }, naming: $naming) { store.profile.tone = $0 }
             }
             SourceStrip().padding(.horizontal, Look.inset).padding(.top, Look.far)

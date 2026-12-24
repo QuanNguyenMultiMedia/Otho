@@ -17,7 +17,7 @@ enum Snapshot {
             for dark in [true, false] {
                 let store = makeStore()
                 prepare(store)
-                let host = NSHostingView(rootView: PanelView(selected: name == "bands" ? store.profile.tone.bands.last?.id : nil, naming: name == "naming").environmentObject(store).environment(\.controlActiveState, .key).background(Color.ground))
+                let host = NSHostingView(rootView: PanelView(selected: name == "bands" ? store.profile.tone.bands.last?.id : nil, naming: name == "naming", picking: name == "sounds").environmentObject(store).environment(\.controlActiveState, .key).background(Color.ground))
                 host.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
                 let window = NSWindow(contentRect: .init(origin: .init(x: -5000, y: -5000), size: host.fittingSize),
                                       styleMask: .borderless, backing: .buffered, defer: false)
@@ -54,6 +54,12 @@ enum Snapshot {
         ("panel", { _ in }),
         ("long", { $0.profile.tone.name = "Tangzu Wan'er (Emerald)" }),
         ("login", { $0.error = Problem("Allow Otho under Login Items to open it at login.", page: .loginItems); $0.expanded = .shortcuts }),
+        ("sounds", { s in
+            var warm = Preset.builtIn[1], long = s.profile.correction!
+            warm.name = "Warm"; long.name = "Tangzu Wan'er (Emerald)"
+            s.settings.presets = [warm, long]
+            s.profile.tone = long
+        }),
         ("off", { $0.settings.enabled = false }),
         ("naming", { _ in }),
         ("output", { $0.expanded = .output; $0.profile.stage.crossfeed = true }),

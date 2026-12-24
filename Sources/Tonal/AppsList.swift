@@ -41,6 +41,7 @@ struct AppRow: View {
     @EnvironmentObject var store: Store
     let app: AudioApp
     @State private var selected: UUID?
+    @State private var picking = false
     /// An app left at full volume only says so when asked.
     @State private var isOver = false
 
@@ -77,7 +78,7 @@ struct AppRow: View {
             }
             .onHover { isOver = $0 }
             if isOpen {
-                ToneEditor(tone: settings.tone ?? .flat, height: 168, selected: $selected) { p in store.setApp(app.key) { $0.tone = p } }
+                ToneEditor(tone: settings.tone ?? .flat, height: 168, selected: $selected, picking: $picking) { p in store.setApp(app.key) { $0.tone = p } }
                     .padding(.horizontal, -Look.inset)
                     .padding(.bottom, Look.apart)
                     .transition(.scale(scale: 0.96, anchor: .topTrailing).combined(with: .opacity))
