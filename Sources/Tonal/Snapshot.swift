@@ -125,6 +125,7 @@ enum Snapshot {
                 + [Band(kind: .highShelf, frequency: 9000, gain: 3, q: 0.7, channel: .left), Band(kind: .peak, frequency: 2600, gain: -6, q: 1.2, channel: .right)]
         }),
         ("headphones", { $0.expanded = .headphones }),
+        ("donate", { s in for day in 0..<14 { s.settings.donationAsk.ran(on: Date(timeIntervalSince1970: Double(day) * 86_400)) } }),
         ("tasting", { $0.startTasting() }),
         ("app", { $0.expanded = .app("com.apple.Music") }),
         ("speakers", { s in s.settings = SavedState() }),

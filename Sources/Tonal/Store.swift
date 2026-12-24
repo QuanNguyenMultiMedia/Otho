@@ -432,6 +432,9 @@ final class Store: ObservableObject {
         guard !rebuilding else { return }
         checkPermission()
         guard !needsPermission else { return }
+        var ask = settings.donationAsk
+        ask.ran(on: .now)
+        if ask != settings.donationAsk { settings.donationAsk = ask }  // once a day, not once a second
         logDiagnostics()
         guard !faulted, !rebuilding else { return }
         if !engine.isRunning {

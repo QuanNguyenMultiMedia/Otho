@@ -11,6 +11,7 @@ public struct SavedState: Codable, Equatable, Sendable {
     public var apps: [String: AppSettings] = [:]
     public var presets: [Preset] = []
     public var shortcuts: [ShortcutAction: Shortcut] = [:]
+    public var donationAsk = DonationAsk()
 
     public init() {}
 
@@ -24,6 +25,7 @@ public struct SavedState: Codable, Equatable, Sendable {
         apps = try c.decodeIfPresent([String: AppSettings].self, forKey: .apps) ?? [:]
         presets = try c.decodeIfPresent([Preset].self, forKey: .presets) ?? []
         shortcuts = try c.decodeIfPresent([ShortcutAction: Shortcut].self, forKey: .shortcuts) ?? [:]
+        donationAsk = try c.decodeIfPresent(DonationAsk.self, forKey: .donationAsk) ?? DonationAsk()
     }
 
     private static let key = "settings"
