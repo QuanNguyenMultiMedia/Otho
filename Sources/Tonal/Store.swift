@@ -74,6 +74,8 @@ final class Store: ObservableObject {
             Watchdog.spawn()
             let permission = CapturePermission.status
             needsPermission = permission != .granted
+            // No route will come to lift it.
+            if needsPermission { Watchdog.liftMute() }
             // Once refused, macOS answers for the person without asking again.
             if permission == .unasked { CapturePermission.request { [weak self] in self?.onPermissionAnswer?() } }
         }
@@ -452,9 +454,11 @@ final class Store: ObservableObject {
         guard !rebuilding else { rebuildPending = true; return }
         rebuilding = true
         let engine = engine
-        let wanted = tapGroups.sorted { $0.key < $1.key }
-        let config = RouteConfig(output: output, apps: wanted.map { .init(key: $0.key, processes: $0.value, settings: stripSettings($0.key)) },
-                                 master: masterSettings, loudness: Sound.loudness(profile, enabled: settings.enabled), replacesDead: isRouteSuspect)
+        // An app with settings of its own keeps a tap while it isn't running, so its first sound is already in it.
+        let wanted = settings.apps.mapValues { _ in [AudioObjectID]() }.merging(tapGroups) { $1 }.sorted { $0.key < $1.key }
+        let waits = shouldRest
+        let config = RouteConfig(output: output, apps: wanted.map { .init(key: $0.key, processes: $0.value, bundleIDs: bundleIDs(of: $0.key), settings: stripSettings($0.key)) },
+                                 master: masterSettings, loudness: Sound.loudness(profile, enabled: settings.enabled), replacesDead: isRouteSuspect, waits: waits)
         let isLost = isRouteLost
         isRouteSuspect = false
         isRouteLost = false
@@ -502,11 +506,11 @@ final class Store: ObservableObject {
             guard !retry.gaveUp else { return }
             Log.warn("engine not running; rebuilding (attempt \(retry.failures + 1))")
             rebuild()
-        } else if let reason = engine.rebuildReason(groups: tapGroups) {
+        } else if let reason = engine.rebuildReason(groups: tapGroups, quiet: Set(settings.apps.filter { $0.value.volume < 0.5 }.keys)) {
             // An app launch spawns its audio processes over a few seconds; wait until the set holds still for a
             // tick so one launch costs one rebuild (each rebuild is a ~0.3 s gap), not one per process.
-            guard signature == pendingSignature else { return }
-            Log.info("rebuilding: \(reason)")
+            guard signature == pendingSignature || reason.isUrgent else { return }
+            Log.info("rebuilding: \(reason.text)")
             rebuild()
         }
     }
@@ -546,6 +550,25 @@ final class Store: ObservableObject {
                 if rebuildPending { rebuildPending = false; rebuild() }
             }
         }
+    }
+
+    private var shouldRest: Bool {
+        let transport = CA.get(output, kAudioDevicePropertyTransportType, default: UInt32(0))
+        return RestRule.shouldRest(silent: uptime - playedAt,
+                                   userIdle: CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: CGEventType(rawValue: ~0)!),
+                                   isBluetooth: transport == kAudioDeviceTransportTypeBluetooth || transport == kAudioDeviceTransportTypeBluetoothLE)
+    }
+
+    /// The bundle IDs an app plays under, helpers included. Kept, so a helper is known before it starts again.
+    private var helpers = UserDefaults.standard.dictionary(forKey: "helpers") as? [String: [String]] ?? [:]
+
+    private func bundleIDs(of key: String) -> [String] { key.hasPrefix("pid:") ? [] : [key] + (helpers[key] ?? []) }
+
+    private func learnHelper(_ id: String, of key: String) {
+        // Apple's WebKit helpers are shared by every app that uses them.
+        guard isLive, settings.apps[key] != nil, id.hasPrefix(key + "."), helpers[key]?.contains(id) != true else { return }
+        helpers[key, default: []].append(id)
+        UserDefaults.standard.set(helpers, forKey: "helpers")
     }
 
     /// Last moment an app was playing.
@@ -596,9 +619,10 @@ final class Store: ObservableObject {
         // A route can start without its IOProc ever firing (seen after coreaudiod stalls): that is silence too.
         // While no app plays, Core Audio doesn't run the route at all; that is rest, not a stall.
         if engine.hears(apps.flatMap(\.processes)) { playedAt = uptime } else { restedAt = uptime }
-        if callbacks > 0, uptime - playedAt > 10 {
-            Log.info("nothing has played for 10 s; the route waits for sound")
-            onEngine { $0.rest() }
+        // Both swaps happen in silence.
+        if engine.isRunning, uptime - routeStartedAt > 10, uptime - playedAt > 1, engine.isWaiting ? !shouldRest : shouldRest && callbacks > 0 {
+            Log.info(engine.isWaiting ? "someone is back; the route runs ahead of the sound" : "nothing plays; the route waits for sound")
+            rebuild()
             return
         }
         // Judged by when the audio thread last ran, so a pause of this thread doesn't count against it. On the way to
@@ -665,6 +689,7 @@ final class Store: ObservableObject {
             let key = owner?.bundleIdentifier ?? (proc.bundleID.isEmpty ? "pid:\(proc.pid)" : proc.bundleID)
             var entry = groups[key] ?? (owner, [], false, false)
             entry.procs.append(proc.object)
+            learnHelper(proc.bundleID, of: key)
             entry.playing = entry.playing || proc.isRunningOutput
             entry.recording = entry.recording || proc.isRunningInput
             groups[key] = entry

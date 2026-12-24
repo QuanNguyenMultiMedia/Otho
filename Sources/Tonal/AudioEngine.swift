@@ -8,6 +8,8 @@ struct RouteConfig {
     struct App {
         let key: String
         let processes: [AudioObjectID]
+        /// Bundle IDs that are this app's alone, so its next process is in the tap from its first sample (macOS 26).
+        let bundleIDs: [String]
         let settings: StripSettings
     }
     let output: AudioObjectID
@@ -17,6 +19,8 @@ struct RouteConfig {
     let loudness: Double
     /// The running route may be dead, as after sleep: never keep it when the new one fails.
     let replacesDead: Bool
+    /// Start with the first sound rather than now.
+    let waits: Bool
 }
 
 /// Routes all system audio through Tonal using Core Audio process taps (macOS 14.4+, no driver).
@@ -34,6 +38,7 @@ final class AudioEngine: @unchecked Sendable {
         var taps: [AudioObjectID] = []
         var aggregate = AudioObjectID(kAudioObjectUnknown)
         var procID: AudioDeviceIOProcID?
+        var waits = false
 
         /// Ramps to silence (≤ 250 ms), then destroys the IOProc, aggregate and taps. Tapped apps unmute after this,
         /// so it only runs once another route has taken over or Tonal is meant to step aside.
@@ -95,7 +100,9 @@ final class AudioEngine: @unchecked Sendable {
         }
         // Without it the tap would hear Otho's own output, and the sound would howl.
         guard let me = CA.processObject(for: getpid()) else { fail("Could not start audio", Route()); return }
-        let apps = Array(config.apps.filter { !$0.processes.isEmpty }.prefix(Self.maxAppTaps))
+        // An app that isn't running can only be tapped by bundle ID. Running ones come first when there are too many.
+        let apps = Array((config.apps.filter { !$0.processes.isEmpty } + config.apps.filter { $0.processes.isEmpty && Self.tapsByBundleID && !$0.bundleIDs.isEmpty })
+            .prefix(Self.maxAppTaps))
         var excluded = apps.flatMap(\.processes) + [me]
         // Tonal processes what plays on the default output only. A process playing to another device is left alone:
         // that includes eqMac/Loopback-style apps replaying our own output to the real device, which would feed back.
@@ -103,8 +110,10 @@ final class AudioEngine: @unchecked Sendable {
         excluded += elsewhereNow
 
         let new = Route()
+        new.waits = config.waits
         var tapUUIDs: [String] = []
-        func makeTap(_ desc: CATapDescription) -> Bool {
+        func makeTap(_ desc: CATapDescription, bundleIDs: [String]) -> Bool {
+            if #available(macOS 26.0, *) { desc.bundleIDs = bundleIDs }
             desc.uuid = UUID()
             desc.muteBehavior = .mutedWhenTapped
             desc.isPrivate = true
@@ -121,22 +130,25 @@ final class AudioEngine: @unchecked Sendable {
             return true
         }
 
-        guard makeTap(CATapDescription(stereoGlobalTapButExcludeProcesses: excluded)) else { return }
+        guard makeTap(CATapDescription(stereoGlobalTapButExcludeProcesses: excluded), bundleIDs: apps.flatMap(\.bundleIDs)) else { return }
         for app in apps {
-            guard makeTap(CATapDescription(stereoMixdownOfProcesses: app.processes)) else { return }
+            guard makeTap(CATapDescription(stereoMixdownOfProcesses: app.processes), bundleIDs: app.bundleIDs) else { return }
         }
 
         // An aggregate can't contain another: one built on a Multi-Output Device starts but never renders.
         let parts = CA.composition(of: output) ?? (main: outputUID, devices: [[kAudioSubDeviceUIDKey: outputUID]], isStacked: false)
         let stereo = CA.stereoChannels(of: output)
+        // A flat aggregate reads the output device's own microphone, which turns on the orange dot. A stacked one leaves
+        // it out, but plays on the first two channels only.
+        let leavesMicOut = !parts.isStacked && stereo == (0, 1) && !CA.getArray(output, kAudioDevicePropertyStreams, scope: kAudioObjectPropertyScopeInput).isEmpty
         let map = OutputMap(left: stereo.left, right: stereo.right, mirrored: parts.isStacked)
         let description: [String: Any] = [
             kAudioAggregateDeviceNameKey: "Otho",
             kAudioAggregateDeviceUIDKey: "tonal.aggregate.\(UUID().uuidString)",
             kAudioAggregateDeviceMainSubDeviceKey: parts.main,
             kAudioAggregateDeviceIsPrivateKey: true,
-            kAudioAggregateDeviceIsStackedKey: parts.isStacked,
-            kAudioAggregateDeviceTapAutoStartKey: true,
+            kAudioAggregateDeviceIsStackedKey: parts.isStacked || leavesMicOut,
+            kAudioAggregateDeviceTapAutoStartKey: config.waits,
             kAudioAggregateDeviceSubDeviceListKey: parts.devices,
             kAudioAggregateDeviceTapListKey: tapUUIDs.map {
                 [kAudioSubTapDriftCompensationKey: true, kAudioSubTapUIDKey: $0] as [String: Any]
@@ -172,9 +184,10 @@ final class AudioEngine: @unchecked Sendable {
         guard AudioDeviceStart(agg, proc) == noErr else { fail("Could not start audio", new); return }
 
         // Hand over once the new route renders: it ramps in while the old one ramps out (~30 ms crossfade). If it
-        // hasn't rendered within a second the old one goes anyway; the stall check then deals with the new one.
+        // hasn't rendered within a second the old one goes anyway; the stall check then deals with the new one. One that
+        // waits for sound has nothing to render yet.
         if let old {
-            let deadline = Date().addingTimeInterval(1)
+            let deadline = Date().addingTimeInterval(config.waits ? 0 : 1)
             while dsp.callbacks == 0, Date() < deadline { usleep(2000) }
             old.teardown()
         }
@@ -183,11 +196,12 @@ final class AudioEngine: @unchecked Sendable {
         self.dsp = dsp
         elsewhere = elsewhereNow
         tappedGroups = Dictionary(uniqueKeysWithValues: apps.map { ($0.key, Set($0.processes)) })
+        tappedBundleIDs = Self.tapsByBundleID ? Set(apps.flatMap(\.bundleIDs)) : []
         tapKeys = apps.map(\.key)
         lastError = nil
         let outName = CA.getString(output, kAudioObjectPropertyName) ?? outputUID
         Log.info("engine \(old == nil ? "started" : "swapped"): output='\(outName)' sampleRate=\(rate) taps=\(tapCount) " +
-                 "ownTaps=\(tapKeys) excludedProcs=\(excluded.count)")
+                 "ownTaps=\(tapKeys) excludedProcs=\(excluded.count)\(config.waits ? "; waits for sound" : "")")
         CA.listen(agg, kAudioDeviceProcessorOverload) {
             Log.warn("engine: IO overload on aggregate (audio thread missed a deadline); slowest render \(String(format: "%.2f", dsp.slowestRender * 1000)) ms")
             dsp.slowestRender = 0
@@ -196,8 +210,12 @@ final class AudioEngine: @unchecked Sendable {
     }
 
     private(set) var tapKeys: [String] = []
+    private var tappedBundleIDs: Set<String> = []
+    private static var tapsByBundleID: Bool { if #available(macOS 26.0, *) { true } else { false } }
 
     var isRunning: Bool { route?.procID != nil }
+    /// Up, but no sound has started it yet.
+    var isWaiting: Bool { route?.waits == true && dsp.lastCallback == 0 }
     private var aggregate: AudioObjectID { route?.aggregate ?? AudioObjectID(kAudioObjectUnknown) }
 
     /// Processes whose output goes to some device other than `output`.
@@ -219,36 +237,32 @@ final class AudioEngine: @unchecked Sendable {
     /// True only when what we hear would be wrong: the output moved, the set of tapped apps grew, a
     /// tapped app's process is playing outside its tap, or a process moved to or from another output device.
     /// Helpers that spawn or exit without playing don't count; every rebuild is a short gap in the audio.
-    func rebuildReason(groups: [String: [AudioObjectID]]) -> String? {
+    /// - Parameter quiet: Apps turned down, which must not be heard outside their tap even for a moment. Any new process
+    ///   of theirs counts, and the rebuild is urgent.
+    func rebuildReason(groups: [String: [AudioObjectID]], quiet: Set<String>) -> (text: String, isUrgent: Bool)? {
         let output = CA.defaultOutputDevice
-        if output != currentOutput { return "output device changed" }
+        if output != currentOutput { return ("output device changed", false) }
         // The device switched rate (e.g. another app set 44.1 kHz): filters and ramps must be recomputed.
         let rate = CA.get(aggregate, kAudioDevicePropertyNominalSampleRate, default: Float64(0))
-        if rate > 0, rate != sampleRate { return "sample rate \(sampleRate) → \(rate)" }
+        if rate > 0, rate != sampleRate { return ("sample rate \(sampleRate) → \(rate)", false) }
         let wanted = groups.filter { !$0.value.isEmpty }
         // Only an app that needs a tap and has none matters; one that quit or went back to defaults keeps a
         // harmless tap until the next rebuild.
         let added = Set(wanted.keys).subtracting(tappedGroups.keys)
-        if !added.isEmpty { return "apps need a tap \(added.sorted())" }
+        if !added.isEmpty { return ("apps need a tap \(added.sorted())", !added.isDisjoint(with: quiet)) }
         for (key, procs) in wanted {
             let tapped = tappedGroups[key] ?? []
-            if procs.contains(where: { !tapped.contains($0) && CA.get($0, kAudioProcessPropertyIsRunningOutput, default: UInt32(0)) != 0 }) {
-                return "'\(key)' plays outside its tap"
+            let outside = procs.filter { !tapped.contains($0) && !tappedBundleIDs.contains(CA.getString($0, kAudioProcessPropertyBundleID) ?? "") }
+            if quiet.contains(key), !outside.isEmpty { return ("'\(key)' has a new process", true) }
+            if outside.contains(where: { CA.get($0, kAudioProcessPropertyIsRunningOutput, default: UInt32(0)) != 0 }) {
+                return ("'\(key)' plays outside its tap", false)
             }
         }
         let now = Self.processesPlayingElsewhere(than: output)
-        return now != elsewhere ? "processes on other devices \(elsewhere.count) → \(now.count)" : nil
+        return now != elsewhere ? ("processes on other devices \(elsewhere.count) → \(now.count)", false) : nil
     }
 
     private var currentOutput = AudioObjectID(kAudioObjectUnknown)
-
-    /// Puts a running route back to waiting for sound. Once started by the first sound it runs for good, and a running
-    /// route keeps the Mac from going to sleep.
-    func rest() {
-        guard let route, let proc = route.procID else { return }
-        AudioDeviceStop(route.aggregate, proc)
-        if AudioDeviceStart(route.aggregate, proc) != noErr { lastError = "Could not start audio"; stop() }
-    }
 
     /// Settings for the running route; no rebuild.
     func update(master: MasterSettings, app: (String) -> StripSettings) {

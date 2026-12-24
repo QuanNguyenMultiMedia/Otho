@@ -1,10 +1,12 @@
 import CoreAudio
 import Foundation
+import TonalCore
 
 /// Fail-silent guard. While Tonal routes audio, apps are muted at the source and only Tonal's output reaches
 /// the device. If Tonal dies, Core Audio removes the taps and every app jumps back to full, unprocessed level.
 /// A separate watchdog process waits on Tonal's exit and, unless Tonal left a clean-exit marker, mutes the output
 /// device at once, so a crash ends in silence instead of a volume jump. It then opens Tonal again.
+/// After a Force Quit it leaves Tonal closed and turns the output down to the level Tonal played at.
 enum Watchdog {
     static let flag = "--watchdog"
 
@@ -38,7 +40,9 @@ enum Watchdog {
     /// Otho side: lifts the mute left by a crash or Force Quit. Returns whether there was one.
     @discardableResult
     static func liftMute() -> Bool {
-        let lifted = putBack { $0.lowered == nil }
+        // The watchdog that holds the sound back lets go once this file is gone.
+        let wasHeld = (try? FileManager.default.removeItem(at: holdFile)) != nil
+        let lifted = putBack { $0.lowered == nil } || wasHeld
         if lifted { Log.info("lifted the mute left by the last crash") }
         return lifted
     }
@@ -71,7 +75,7 @@ enum Watchdog {
     /// Otho side: turns the output down to `loudness` of its level before apps play to it directly.
     static func lowerOutput(to loudness: Double) {
         guard loudness < 0.5 else { return }
-        for device in parts(of: CA.defaultOutputDevice) {
+        for device in parts(of: output) {
             guard let uid = CA.getString(device, kAudioDevicePropertyDeviceUID), !held.contains(where: { $0.device == uid }) else { continue }
             var entry = Held(device: uid, lowered: [:])
             for channel: UInt32 in 0...8 {
@@ -89,10 +93,55 @@ enum Watchdog {
         }
     }
 
+    private static var output: AudioObjectID {
+        #if DEBUG
+        // Tests another output's controls without playing on it.
+        if let uid = ProcessInfo.processInfo.environment["OTHO_OUTPUT"], let device = CA.outputDevices.first(where: { CA.getString($0, kAudioDevicePropertyDeviceUID) == uid }) { return device }
+        #endif
+        return CA.defaultOutputDevice
+    }
+
     /// A Multi-Output Device has no volume or mute of its own; the devices in it do.
     private static func parts(of device: AudioObjectID) -> [AudioObjectID] {
         let members = CA.outputMembers(of: device)
         return members.isEmpty ? [device] : members
+    }
+
+    /// Whether every output in use can be turned down. HDMI and some USB outputs can't.
+    private static var canLower: Bool {
+        parts(of: output).allSatisfy { device in
+            (UInt32(0)...8).contains { channel in
+                var addr = AudioObjectPropertyAddress(mSelector: kAudioDevicePropertyVolumeScalar, mScope: kAudioDevicePropertyScopeOutput, mElement: channel)
+                var settable = DarwinBoolean(false)
+                return AudioObjectHasProperty(device, &addr) && AudioObjectIsPropertySettable(device, &addr, &settable) == noErr && settable.boolValue
+            }
+        }
+    }
+
+    // MARK: Outputs without a mute
+
+    private static var holdFile: URL { folder.appendingPathComponent("holding") }
+
+    /// Watchdog side: silences every app at its source, for an output that has no mute or volume. Ends this process once
+    /// `liftMute` is called, here or by an Otho opened while the alert is up.
+    private static func holdApps() -> Bool {
+        let all = CATapDescription(stereoGlobalTapButExcludeProcesses: [])
+        all.muteBehavior = .muted
+        all.isPrivate = true
+        all.name = "Otho"
+        var tap = AudioObjectID(kAudioObjectUnknown)
+        let status = AudioHardwareCreateProcessTap(all, &tap)
+        guard status == noErr else { Log.error("could not hold the apps silent (\(status))"); return false }
+        FileManager.default.createFile(atPath: holdFile.path, contents: nil)
+        Log.info("holding the apps silent: this output has no mute")
+        Thread.detachNewThread {
+            while FileManager.default.fileExists(atPath: holdFile.path) { usleep(100_000) }
+            AudioHardwareDestroyProcessTap(tap)
+            Log.info("apps play again")
+            Log.flush()
+            exit(0)
+        }
+        return true
     }
 
     private static func set<T: BitwiseCopyable>(_ device: AudioObjectID, _ selector: AudioObjectPropertySelector, channel: UInt32, _ value: T) -> Bool {
@@ -112,8 +161,11 @@ enum Watchdog {
     static func spawn() {
         clearOldMarkers()
         guardOutput(false)
+        CrashMarker.install(at: crashMarker(for: getpid()))
         launch()
     }
+
+    private static func crashMarker(for pid: pid_t) -> URL { folder.appendingPathComponent("crashed-\(pid)") }
 
     private static func launch() {
         guard let exe = Bundle.main.executablePath else { return }
@@ -138,9 +190,10 @@ enum Watchdog {
     private static func clearOldMarkers() {
         let mine = marker(for: getpid())
         try? FileManager.default.removeItem(at: mine)
+        try? FileManager.default.removeItem(at: crashMarker(for: getpid()))
         let files = (try? FileManager.default.contentsOfDirectory(at: mine.deletingLastPathComponent(),
                                                                   includingPropertiesForKeys: [.contentModificationDateKey])) ?? []
-        for file in files where file.lastPathComponent.hasPrefix("clean-exit-") {
+        for file in files where file.lastPathComponent.hasPrefix("clean-exit-") || file.lastPathComponent.hasPrefix("crashed-") {
             // One written in the last minute may belong to a copy that is quitting right now.
             guard let written = try? file.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate,
                   written.timeIntervalSinceNow < -60 else { continue }
@@ -172,12 +225,17 @@ enum Watchdog {
         Log.info("watchdog running, guarding pid=\(pid)")
         let ended: @Sendable () -> Void = {
             let m = marker(for: pid)
+            let hasCrashed = (try? FileManager.default.removeItem(at: crashMarker(for: pid))) != nil
             if FileManager.default.fileExists(atPath: m.path) {
                 try? FileManager.default.removeItem(at: m)
                 Log.info("guarded pid=\(pid) exited cleanly; watchdog done")
+            } else if hasCrashed {
+                let isHeld = !muteOutput(reason: "Otho pid=\(pid) crashed") && holdApps()
+                reopen(isHeld: isHeld)
+                if isHeld { return }
             } else {
-                muteOutput(reason: "Otho pid=\(pid) died without a clean exit")
-                reopen()
+                Log.info("guarded pid=\(pid) was force quit")
+                if matchLevel() { return }
             }
             Log.flush()
             exit(0)
@@ -190,36 +248,57 @@ enum Watchdog {
         dispatchMain()
     }
 
+    /// After a Force Quit the apps play directly, so the output takes over the level Otho played at. Returns whether the
+    /// apps are held silent instead.
+    private static func matchLevel() -> Bool {
+        let uid = CA.getString(output, kAudioDevicePropertyDeviceUID) ?? ""
+        let settings = SavedState.load(from: .standard, currentOutput: uid)
+        let loudness = Sound.loudness(settings.outputs[uid] ?? OutputProfile(), enabled: settings.enabled)
+        guard loudness < 0.5, !canLower else { lowerOutput(to: loudness); return false }
+        guard holdApps() else { return false }
+        if ask("Otho was closed", "Your Mac is muted, because its sound would be much louder without Otho. Turn your speakers down before you unmute.",
+               yes: "Unmute", no: "Open Otho") || !open() { liftMute() }
+        return true
+    }
+
+    /// The system's own alert: there is no Otho window left to say it in.
+    private static func ask(_ title: String, _ text: String, yes: String, no: String) -> Bool {
+        var answer: CFOptionFlags = 0
+        CFUserNotificationDisplayAlert(0, kCFUserNotificationCautionAlertLevel, nil, nil, nil, title as CFString, text as CFString,
+                                       yes as CFString, no as CFString, nil, &answer)
+        return answer & 3 == kCFUserNotificationDefaultResponse
+    }
+
+    @discardableResult
+    private static func open() -> Bool {
+        // By path: another copy may have the same bundle ID.
+        let open = Process()
+        open.executableURL = URL(fileURLWithPath: "/usr/bin/open")
+        open.arguments = [Bundle.main.bundlePath]
+        do { try open.run() } catch { Log.error("could not reopen Otho: \(error.localizedDescription)"); return false }
+        open.waitUntilExit()
+        Log.info("reopened Otho (status \(open.terminationStatus))")
+        return open.terminationStatus == 0
+    }
+
     /// Brings Otho back, which lifts the mute. Twice within a minute it would only crash again, so the person decides.
-    private static func reopen() {
+    private static func reopen(isHeld: Bool) {
         let file = folder.appendingPathComponent("reopened")
         let last = (try? file.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate ?? .distantPast
         if abs(last.timeIntervalSinceNow) > 60 {
             FileManager.default.createFile(atPath: file.path, contents: nil)
-            // By path: another copy may have the same bundle ID.
-            let open = Process()
-            open.executableURL = URL(fileURLWithPath: "/usr/bin/open")
-            open.arguments = [Bundle.main.bundlePath]
-            do {
-                try open.run()
-                open.waitUntilExit()
-                Log.info("reopened Otho (status \(open.terminationStatus))")
-                if open.terminationStatus == 0 { return }
-            } catch { Log.error("could not reopen Otho: \(error.localizedDescription)") }
+            if open() { return }
         }
-        guard !held.filter({ $0.lowered == nil }).isEmpty else { return }
+        guard isHeld || held.contains(where: { $0.lowered == nil }) else { return }
         Log.error("Otho is not coming back; asking whether to unmute")
-        // The system's own alert: there is no Otho window left to say it in.
-        var answer: CFOptionFlags = 0
-        CFUserNotificationDisplayAlert(0, kCFUserNotificationCautionAlertLevel, nil, nil, nil, "Otho stopped working" as CFString,
-                                       "Your Mac is muted, so the sound didn't get louder all at once. Turn the volume down before you unmute." as CFString,
-                                       "Unmute" as CFString, "Keep Muted" as CFString, nil, &answer)
-        if answer & 3 == kCFUserNotificationDefaultResponse { liftMute() }
+        let unmute = isHeld ? "Turn your speakers down before you unmute. To unmute later, open Otho." : "Turn the volume down before you unmute."
+        if ask("Otho stopped working", "Your Mac is muted, so the sound didn't get louder all at once. \(unmute)", yes: "Unmute", no: "Keep Muted") { liftMute() }
     }
 
-    /// Mutes the default output; falls back to zero volume on every channel.
-    static func muteOutput(reason: String) {
-        for device in parts(of: CA.defaultOutputDevice) {
+    /// Mutes the default output; falls back to zero volume on every channel. False when some output has neither.
+    private static func muteOutput(reason: String) -> Bool {
+        var isSilent = true
+        for device in parts(of: output) {
             let name = CA.getString(device, kAudioObjectPropertyName) ?? "?"
             // Already muted by its owner: nothing to do, and nothing to lift later.
             if CA.get(device, kAudioDevicePropertyMute, scope: kAudioDevicePropertyScopeOutput, default: UInt32(0)) != 0 { continue }
@@ -236,8 +315,10 @@ enum Watchdog {
                 held = held.filter { $0.device != record.device || $0.lowered != nil } + [record]
                 Log.error("FAIL-SILENT: muted output '\(name)' — \(reason)")
             } else {
-                Log.error("FAIL-SILENT FAILED: could not mute or zero output '\(name)' — \(reason)")
+                isSilent = false
+                Log.error("output '\(name)' has no mute or volume — \(reason)")
             }
         }
+        return isSilent
     }
 }

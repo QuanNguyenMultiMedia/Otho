@@ -393,6 +393,15 @@ final class CoreTests: XCTestCase {
         XCTAssertEqual(levels[peak], 1, accuracy: 0.05)
     }
 
+    func testRouteRunsThroughSilenceWhileSomeoneIsThere() {
+        func rests(_ silent: Double, _ idle: Double, bluetooth: Bool = false) -> Bool { RestRule.shouldRest(silent: silent, userIdle: idle, isBluetooth: bluetooth) }
+        XCTAssertFalse(rests(3600, 5))
+        XCTAssertFalse(rests(5, 600))
+        XCTAssertTrue(rests(11, 61))
+        XCTAssertFalse(rests(30, 5, bluetooth: true))
+        XCTAssertTrue(rests(61, 5, bluetooth: true))
+    }
+
     func testRenderCost() {
         // 16 apps, each with ten bands, plus a full output chain.
         let dsp = DSP(sampleRate: rate, strips: 16)
