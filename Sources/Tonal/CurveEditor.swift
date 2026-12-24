@@ -1,14 +1,16 @@
 import SwiftUI
 import TonalCore
 
-/// Draggable tone curve over a tuner scale. Handles sit on the summed curve; dragging one makes the curve pass through
-/// the pointer, and the selected band's needle reads its frequency off the scale.
+/// The draggable tone curve, a solid form standing on the untouched level. Dots sit on the summed curve; dragging one
+/// makes the curve pass through the pointer.
 struct CurveEditor: View {
     let tone: Preset
     /// Correction and personal bands under the tone curve, drawn as a thin line.
     var foundation: [Band] = []
     /// Live output behind the curve.
     var live: DSP?
+    /// Out of the sound: the form loses its colour.
+    var isDimmed = false
     @Binding var selected: UUID?
     let onChange: (Preset) -> Void
 
@@ -59,10 +61,10 @@ struct CurveEditor: View {
                         }
                     }
                     Canvas { ctx, size in
-                        for ear in foundation.isEmpty ? [] : ears(foundation) {
-                            ctx.stroke(path(Curve.heard(foundation, in: ear), size, range), with: .color(.print.opacity(0.5)), style: StrokeStyle(lineWidth: 1, lineJoin: .round))
-                        }
                         drawCurve(ctx, size, range)
+                        for ear in foundation.isEmpty ? [] : ears(foundation) {
+                            ctx.stroke(path(Curve.heard(foundation, in: ear), size, range), with: .color(.ink.opacity(0.5)), style: StrokeStyle(lineWidth: 1, lineJoin: .round))
+                        }
                     }
                     ForEach(tone.bands) { band in handle(band, size, range) }
                 }
@@ -76,10 +78,10 @@ struct CurveEditor: View {
         let level = tone.bands.firstIndex { $0.id == band.id }.map { Curve.level(band: $0, in: tone.bands) } ?? 0
         let center = CGPoint(x: x(band.frequency, size.width), y: y(level, size.height, range))
         return Circle()
-            .fill(isSel ? Color.signal : Color.print)
-            .overlay(Circle().strokeBorder(Color.glass, lineWidth: 2))
-            .frame(width: isSel ? 15 : 11, height: isSel ? 15 : 11)
-            .contentShape(Circle().inset(by: -6))
+            .fill(isSel ? Color.ground : Color.ink)
+            .overlay(Circle().strokeBorder(Color.ink, lineWidth: 3))
+            .frame(width: isSel ? 20 : 9, height: isSel ? 20 : 9)
+            .contentShape(Circle().inset(by: isSel ? -2 : -8))
             .position(center)
             .gesture(DragGesture(minimumDistance: 0)
                 .onChanged { _ in
@@ -112,7 +114,7 @@ struct CurveEditor: View {
     private func y(_ g: Double, _ h: CGFloat, _ range: Double) -> CGFloat { h / 2 - CGFloat(min(max(g / range, -1), 1)) * h / 2 }
     private func g(_ y: CGFloat, _ h: CGFloat, _ range: Double) -> Double { min(max(Double((h / 2 - y) / (h / 2)) * range, -range), range) }
 
-    /// The live output, as fine lines rising from the scale.
+    /// The live output, as fine lines rising from the bottom.
     private func drawSpectrum(_ ctx: GraphicsContext, _ size: CGSize, _ levels: [Double]) {
         guard levels.contains(where: { $0 > 0.01 }) else { return }
         let step = size.width / CGFloat(levels.count - 1)
@@ -121,43 +123,18 @@ struct CurveEditor: View {
             lines.move(to: CGPoint(x: CGFloat(i) * step, y: size.height))
             lines.addLine(to: CGPoint(x: CGFloat(i) * step, y: size.height * (1 - level)))
         }
-        ctx.stroke(lines, with: .color(.print.opacity(0.24)), lineWidth: 1.5)
+        ctx.stroke(lines, with: .color(.off.opacity(0.5)), lineWidth: 1.5)
     }
 
     private func drawScale(_ ctx: GraphicsContext, _ size: CGSize, _ range: Double) {
         for (db, label) in [(6.0, "+6"), (0, "0"), (-6, "−6")] {
             let line = y(db, size.height, range)
-            var rule = Path()
-            rule.move(to: CGPoint(x: 0, y: line))
-            rule.addLine(to: CGPoint(x: size.width, y: line))
-            ctx.stroke(rule, with: .color(.print.opacity(db == 0 ? 0.32 : 0.1)), lineWidth: 1)
-            ctx.draw(Text(label).font(.plate(10)).foregroundColor(.print.opacity(0.62)), at: CGPoint(x: size.width + gutter, y: line), anchor: .trailing)
+            if db != 0 { ctx.stroke(Path { $0.move(to: CGPoint(x: 0, y: line)); $0.addLine(to: CGPoint(x: size.width, y: line)) }, with: .color(.off.opacity(0.6)), lineWidth: 1) }
+            ctx.draw(Text(label).font(.otho(10)).foregroundColor(.soft), at: CGPoint(x: size.width + gutter, y: line), anchor: .trailing)
         }
-        var fine = Path(), main = Path()
-        for decade in [10.0, 100, 1000, 10000] {
-            for n in 1...9 {
-                let freq = decade * Double(n)
-                guard freq >= minF, freq <= maxF else { continue }
-                let isMain = [1, 2, 5].contains(n), px = min(max(x(freq, size.width), 0.5), size.width - 0.5)
-                let tick = { (p: inout Path) in
-                    p.move(to: CGPoint(x: px, y: size.height + 1))
-                    p.addLine(to: CGPoint(x: px, y: size.height + (isMain ? 8 : 5)))
-                }
-                isMain ? tick(&main) : tick(&fine)
-                guard isMain else { continue }
-                let label = freq < 1000 ? "\(Int(freq))" : "\(Int(freq / 1000))k"
-                ctx.draw(Text(label).font(.plate(10)).foregroundColor(.print.opacity(0.8)), at: CGPoint(x: px, y: size.height + 11),
-                         anchor: freq == minF ? .topLeading : .top)
-            }
-        }
-        ctx.stroke(fine, with: .color(.print.opacity(0.4)), lineWidth: 1)
-        ctx.stroke(main, with: .color(.print.opacity(0.9)), lineWidth: 1)
-        if let i = tone.bands.firstIndex(where: { $0.id == selected }) {
-            let px = x(tone.bands[i].frequency, size.width)
-            var needle = Path()
-            needle.move(to: CGPoint(x: px, y: y(Curve.level(band: i, in: tone.bands), size.height, range)))
-            needle.addLine(to: CGPoint(x: px, y: size.height + 8))
-            ctx.stroke(needle, with: .color(.signal), lineWidth: 1.5)
+        for freq in [20.0, 50, 100, 200, 500, 1000, 2000, 5000, 10000, 20000] {
+            ctx.draw(Text(freq < 1000 ? "\(Int(freq))" : "\(Int(freq / 1000))k").font(.otho(10)).foregroundColor(.soft),
+                     at: CGPoint(x: x(freq, size.width), y: size.height + scaleHeight), anchor: freq == minF ? .bottomLeading : .bottom)
         }
     }
 
@@ -175,12 +152,17 @@ struct CurveEditor: View {
     }
 
     private func drawCurve(_ ctx: GraphicsContext, _ size: CGSize, _ range: Double) {
-        let ears = ears(tone.bands)
-        for ear in ears {
-            let line = path(Curve.heard(tone.bands, in: ear), size, range)
-            ctx.stroke(line, with: .color(.signal), style: StrokeStyle(lineWidth: 2, lineJoin: .round, dash: ear == .right ? [5, 4] : []))
-        }
-        if ears.count == 2 { drawEarNames(ctx, size, range) }
+        let zero = y(0, size.height, range)
+        var form = path(Curve.heard(tone.bands, in: .left), size, range)
+        form.addLine(to: CGPoint(x: size.width, y: zero))
+        form.addLine(to: CGPoint(x: 0, y: zero))
+        form.closeSubpath()
+        ctx.fill(form, with: .color(isDimmed ? .off : .signal))
+        ctx.stroke(Path { $0.move(to: CGPoint(x: 0, y: zero)); $0.addLine(to: CGPoint(x: size.width, y: zero)) }, with: .color(.ink), lineWidth: 1)
+        // The right ear as a line over the left ear's form.
+        guard ears(tone.bands).count == 2 else { return }
+        ctx.stroke(path(Curve.heard(tone.bands, in: .right), size, range), with: .color(.ink), style: StrokeStyle(lineWidth: 1.5, lineJoin: .round))
+        drawEarNames(ctx, size, range)
     }
 
     /// One curve, or one per ear when the bands differ between them.
@@ -192,13 +174,15 @@ struct CurveEditor: View {
             (px, [Channel.left, .right].map { y(Curve.response(Curve.heard(tone.bands, in: $0), at: f(px, size.width)), size.height, range) })
         }
         guard let (px, ys) = points.max(by: { abs($0.1[0] - $0.1[1]) < abs($1.1[0] - $1.1[1]) }), abs(ys[0] - ys[1]) > 2 else { return }
+        let zero = y(0, size.height, range), h = ctx.resolve(Text("L").font(.otho(11, bold: true))).measure(in: size).height
         for (name, mine, other) in [("L", ys[0], ys[1]), ("R", ys[1], ys[0])] {
-            let text = ctx.resolve(Text(name).font(.plate(11, .bold)).foregroundColor(.signal))
-            let h = text.measure(in: size).height
             // Outside the pair, or inside when that would leave the plot.
             let above = mine < other ? mine > h + 10 : mine > size.height - h - 10
-            // Beside the needle, which can stand right here.
-            ctx.draw(text, at: CGPoint(x: px + 10, y: mine + (above ? -4 : 4)), anchor: above ? .bottomLeading : .topLeading)
+            // On the form its own red would vanish.
+            let middle = mine + (above ? -1 : 1) * (h / 2 + 4), onForm = middle > min(zero, ys[0]) && middle < max(zero, ys[0])
+            let text = Text(name).font(.otho(11, bold: true)).foregroundColor(onForm ? .ground : name == "L" ? .signal : .ink)
+            // Beside the dot, which can stand right here.
+            ctx.draw(text, at: CGPoint(x: px + 12, y: mine + (above ? -4 : 4)), anchor: above ? .bottomLeading : .topLeading)
         }
     }
 }
@@ -214,7 +198,7 @@ struct BandControls: View {
     private static let channels: [(Channel, String)] = [(.both, "Both ears"), (.left, "Left"), (.right, "Right")]
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) { numbers; shape }
+        VStack(alignment: .leading, spacing: 16) { numbers; shape }
     }
 
     private var shape: some View {
@@ -228,12 +212,12 @@ struct BandControls: View {
                 selected = nil
                 onChange(p)
             }
-            .buttonStyle(PrintStyle()).font(.plate(12, .medium)).foregroundStyle(Color.print.opacity(0.7)).accessibilityLabel("Remove band")
+            .buttonStyle(Word()).accessibilityLabel("Remove band")
         }
     }
 
     private func choice<T: Hashable>(_ name: String, _ value: Binding<T>, _ all: [(T, String)]) -> some View {
-        PrintMenu(title: all.first { $0.0 == value.wrappedValue }?.1 ?? "") {
+        ChoiceMenu(title: all.first { $0.0 == value.wrappedValue }?.1 ?? "") {
             Picker(name, selection: value) { ForEach(all, id: \.0) { Text($0.1).tag($0.0) } }.pickerStyle(.inline).labelsHidden()
         }
         .fixedSize().accessibilityLabel(name).accessibilityValue(all.first { $0.0 == value.wrappedValue }?.1 ?? "")
@@ -249,10 +233,10 @@ struct BandControls: View {
 
     private func field(_ unit: String, _ value: Binding<Double>, format: FloatingPointFormatStyle<Double>) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: 4) {
-            TextField(unit, value: value, format: TypedNumber(style: format, grouped: unit == "Hz")).font(.plate(20))
-            Text(unit).font(.plate(11)).foregroundStyle(Color.print.opacity(0.62))
+            TextField(unit, value: value, format: TypedNumber(style: format, grouped: unit == "Hz")).font(.otho(20))
+            Text(unit).font(.otho(12)).foregroundStyle(Color.soft)
         }
-        .ruled(.print.opacity(0.25))
+        .ruled(.off)
     }
 
     private func binding<T>(_ key: WritableKeyPath<Band, T>) -> Binding<T> {
@@ -300,47 +284,64 @@ struct AddBandButton: View {
                 p.bands.append(band)
                 onChange(p)
                 selected = band.id
-            } label: { Image(systemName: "plus").font(.system(size: 14, weight: .medium)).frame(width: 28, height: 28) }
-                .buttonStyle(PrintStyle()).help("Add band").accessibilityLabel("Add band")
+            } label: {
+                Path { $0.move(to: .init(x: 8, y: 0)); $0.addLine(to: .init(x: 8, y: 16)); $0.move(to: .init(x: 0, y: 8)); $0.addLine(to: .init(x: 16, y: 8)) }
+                    .stroke(Color.ink, lineWidth: 1.5).frame(width: 16, height: 16).frame(width: 28, height: 28, alignment: .trailing)
+            }
+                .buttonStyle(Press()).help("Add band").accessibilityLabel("Add band")
         }
     }
 }
 
-/// The dial glass: the preset's name, the curve, and the numbers of the selected band.
+/// The preset's name, the curve, and the numbers of the selected band.
 struct ToneEditor: View {
     let tone: Preset
     var foundation: [Band] = []
     var live: DSP?
     var isDimmed = false
-    var height: CGFloat = 190
+    var height: CGFloat = 200
     @Binding var selected: UUID?
     var onImport: (() -> Void)?
-    /// Set while the preset is being named; the name turns into a field where it stands.
-    var naming: Binding<Bool> = .constant(false)
+    /// Set for the master curve, which adds its head and words. True while the preset is being named; the name turns
+    /// into a field where it stands.
+    var naming: Binding<Bool>?
     let onChange: (Preset) -> Void
 
     var body: some View {
-        Glass {
-            VStack(alignment: .leading, spacing: 0) {
-                HStack(spacing: 8) {
-                    if naming.wrappedValue {
-                        PresetName(tone: tone, isOpen: naming)
-                    } else {
-                        PresetMenu(tone: tone, onImport: onImport) { selected = nil; onChange($0) }
-                        Spacer(minLength: 0)
-                        AddBandButton(tone: tone, selected: $selected, onChange: onChange).padding(.trailing, -7)
-                    }
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 16) {
+                if let naming {
+                    EqualizerButton()
+                    if naming.wrappedValue { PresetName(tone: tone, isOpen: naming) } else { title(naming) }
+                } else {
+                    menu
                 }
-                .frame(minHeight: 32)
-                CurveEditor(tone: tone, foundation: foundation, live: live, selected: $selected, onChange: onChange)
-                    .frame(height: height).opacity(isDimmed ? 0.35 : 1).padding(.top, 8)
-                if let band = tone.bands.first(where: { $0.id == selected }) {
-                    BandControls(tone: tone, band: band, selected: $selected, onChange: onChange).padding(.top, 16).padding(.bottom, 4)
+                if naming?.wrappedValue != true {
+                    Spacer(minLength: 0)
+                    AddBandButton(tone: tone, selected: $selected, onChange: onChange)
                 }
             }
-            .padding(.top, 10).padding(.bottom, 12)
+            CurveEditor(tone: tone, foundation: foundation, live: live, isDimmed: isDimmed, selected: $selected, onChange: onChange)
+                .frame(height: height).padding(.top, Look.near)
+            if let band = tone.bands.first(where: { $0.id == selected }) {
+                BandControls(tone: tone, band: band, selected: $selected, onChange: onChange).padding(.top, 20)
+            }
         }
         .animation(.easeOut(duration: 0.2), value: selected)
+    }
+
+    private func title(_ naming: Binding<Bool>) -> some View {
+        VStack(alignment: .leading, spacing: Look.tight) {
+            menu
+            HStack(spacing: 20) {
+                CompareButton()
+                Button("Save") { naming.wrappedValue = true }.buttonStyle(Word()).accessibilityLabel("Save as preset")
+            }
+        }
+    }
+
+    private var menu: some View {
+        PresetMenu(tone: tone, size: naming == nil ? 15 : 20, onImport: onImport) { selected = nil; onChange($0) }
     }
 }
 
@@ -354,13 +355,14 @@ private struct PresetName: View {
     private var isBlank: Bool { name.allSatisfy(\.isWhitespace) }
 
     var body: some View {
-        HStack(spacing: 16) {
-            TextField("Preset name", text: $name).font(.plate(22, .medium)).ruled(.signal).onSubmit(commit)
+        VStack(alignment: .leading, spacing: Look.tight) {
+            TextField("Preset name", text: $name).font(.otho(20, bold: true)).ruled(.ink).onSubmit(commit)
                 .focused($isFocused).task { name = tone.name; isFocused = true }
-            Button("Cancel") { isOpen = false }
-            Button("Save", action: commit).disabled(isBlank)
+            HStack(spacing: 20) {
+                Button("Save", action: commit).buttonStyle(Word(chosen: true)).disabled(isBlank)
+                Button("Cancel") { isOpen = false }.buttonStyle(Word())
+            }
         }
-        .buttonStyle(PrintStyle()).font(.plate(12, .medium))
     }
 
     private func commit() {
@@ -373,11 +375,12 @@ private struct PresetName: View {
 struct PresetMenu: View {
     @EnvironmentObject var store: Store
     let tone: Preset
+    let size: CGFloat
     var onImport: (() -> Void)?
     let onPick: (Preset) -> Void
 
     var body: some View {
-        PrintMenu(title: store.displayName(tone), font: .plate(22, .medium)) {
+        ChoiceMenu(title: store.displayName(tone), font: .otho(size, bold: true)) {
             Section("Built-in") { ForEach(Preset.builtIn) { p in Button(p.name) { onPick(p) } } }
             if !store.settings.presets.isEmpty {
                 Section("Saved") { ForEach(store.settings.presets) { p in Button(p.name) { onPick(p) } } }

@@ -19,11 +19,36 @@ final class StatusPanel: NSObject, NSWindowDelegate {
         self.store = store
         super.init()
         guard let button = item.button else { return }
-        button.image = NSImage(systemSymbolName: "slider.vertical.3", accessibilityDescription: "Tonal")
+        button.image = Self.icon
         button.target = self
         button.action = #selector(toggle)
         button.sendAction(on: .leftMouseDown)
     }
+
+    /// The head in one ink, its lines cut out and heavier than the logo's to hold at this size.
+    static let icon: NSImage = {
+        // The head is 432 by 412; the rest is air, so no edge is cut.
+        let height: CGFloat = 18, scale = height / 432
+        let image = NSImage(size: NSSize(width: 452 * scale, height: height), flipped: true) { rect in
+            guard let ctx = NSGraphicsContext.current?.cgContext else { return false }
+            ctx.translateBy(x: rect.midX - 11 * scale, y: rect.midY)
+            ctx.scaleBy(x: scale, y: scale)
+            ctx.addPath(Face.head.cgPath)
+            ctx.fillPath()
+            ctx.setBlendMode(.clear)
+            ctx.addPath(Face.bud.cgPath)
+            ctx.fillPath()
+            ctx.setLineWidth(FaceShape.line * 1.8)
+            ctx.setLineCap(.round)
+            ctx.addPath(Face.curve(FaceShape.eye).cgPath)
+            ctx.addPath(Face.curve(FaceShape.smile).cgPath)
+            ctx.strokePath()
+            return true
+        }
+        image.isTemplate = true
+        image.accessibilityDescription = "Otho"
+        return image
+    }()
 
     @objc private func toggle() { panel == nil ? open() : panel?.close() }
 
@@ -49,11 +74,11 @@ final class StatusPanel: NSObject, NSWindowDelegate {
         let host = NSHostingView(rootView: content.environmentObject(store))
         host.sizingOptions = []
         host.wantsLayer = true
-        host.layer?.cornerRadius = Plate.radius
+        host.layer?.cornerRadius = Look.radius
         host.layer?.cornerCurve = .continuous
         host.layer?.masksToBounds = true
         panel.contentView = host
-        panel.title = "Tonal"
+        panel.title = "Otho"
         panel.level = .popUpMenu
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
         panel.backgroundColor = .clear
@@ -102,7 +127,7 @@ private struct PanelFrame<Content: View>: View {
         }
         .scrollBounceBehavior(.basedOnSize)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(Color.faceplate)
+        .background(Color.ground)
         .onChange(of: size) { if let size { onSize(size) } }
     }
 }

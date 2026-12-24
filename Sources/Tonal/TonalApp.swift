@@ -22,7 +22,7 @@ enum TonalApp {
     @MainActor private static func menu() -> NSMenu {
         let bar = NSMenu()
         for (title, items) in [
-            ("Tonal", [("Quit Tonal", #selector(NSApplication.terminate), "q")]),
+            ("Otho", [("Quit Otho", #selector(NSApplication.terminate), "q")]),
             ("Edit", [("Undo", Selector(("undo:")), "z"), ("Redo", Selector(("redo:")), "Z"), ("Cut", #selector(NSText.cut), "x"),
                       ("Copy", #selector(NSText.copy(_:)), "c"), ("Paste", #selector(NSText.paste), "v"), ("Select All", #selector(NSText.selectAll), "a")]),
         ] {

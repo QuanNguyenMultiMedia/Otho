@@ -95,11 +95,11 @@ final class AudioEngine: @unchecked Sendable {
             desc.uuid = UUID()
             desc.muteBehavior = .mutedWhenTapped
             desc.isPrivate = true
-            desc.name = "Tonal"
+            desc.name = "Otho"
             var tap = AudioObjectID(kAudioObjectUnknown)
             let status = AudioHardwareCreateProcessTap(desc, &tap)
             guard status == noErr else {
-                fail("Audio capture is off. Allow Tonal in System Settings › Privacy & Security › Screen & System Audio Recording. (\(status))", new)
+                fail("Audio capture is off. Allow Otho in System Settings › Privacy & Security › Screen & System Audio Recording. (\(status))", new)
                 return false
             }
             new.taps.append(tap)
@@ -117,7 +117,7 @@ final class AudioEngine: @unchecked Sendable {
         let stereo = CA.stereoChannels(of: output)
         let map = OutputMap(left: stereo.left, right: stereo.right, mirrored: parts.isStacked)
         let description: [String: Any] = [
-            kAudioAggregateDeviceNameKey: "Tonal",
+            kAudioAggregateDeviceNameKey: "Otho",
             kAudioAggregateDeviceUIDKey: "tonal.aggregate.\(UUID().uuidString)",
             kAudioAggregateDeviceMainSubDeviceKey: parts.main,
             kAudioAggregateDeviceIsPrivateKey: true,

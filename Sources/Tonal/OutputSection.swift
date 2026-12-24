@@ -16,23 +16,18 @@ struct OutputSection: View {
             ForEach(store.outputs) { device in
                 let isCurrent = device.id == store.output
                 Button { store.select(device) } label: {
-                    HStack(spacing: 10) {
-                        Circle().fill(isCurrent ? Color.signal : Color.groove).frame(width: 7, height: 7)
-                        Text(device.name).font(.plate(13, isCurrent ? .medium : .regular)).lineLimit(1)
-                        Spacer(minLength: 0)
-                    }
-                    .padding(.vertical, 5)
+                    Text(device.name).frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 5)
                 }
-                .buttonStyle(PrintStyle())
+                .buttonStyle(Word(chosen: isCurrent))
                 .accessibilityAddTraits(isCurrent ? .isSelected : [])
             }
             HStack(spacing: 10) {
-                Text("Balance").font(.plate(12)).padding(.trailing, 14)
-                Text("L").font(.plate(11)).foregroundStyle(Color.inkSoft)
+                Text("Balance").font(.otho(12)).padding(.trailing, 12)
+                Text("L").font(.otho(11)).foregroundStyle(Color.soft)
                 Fader(name: "Balance", value: $store.profile.stage.balance, travel: .balance)
-                Text("R").font(.plate(11)).foregroundStyle(Color.inkSoft)
+                Text("R").font(.otho(11)).foregroundStyle(Color.soft)
             }
-            .padding(.top, 14)
+            .padding(.top, 16)
             HStack(spacing: 32) {
                 Toggle("Crossfeed", isOn: $store.profile.stage.crossfeed).help("Blends the channels like speakers in a room. For headphones.")
                 Toggle("Mono", isOn: $store.profile.stage.mono)

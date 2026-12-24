@@ -5,15 +5,36 @@ struct AppsList: View {
     @EnvironmentObject var store: Store
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            if store.apps.isEmpty { Text("Nothing is playing").foregroundStyle(Color.inkSoft) }
+        VStack(alignment: .leading, spacing: Look.near) {
+            MasterRow(volume: $store.profile.volume).padding(.bottom, 4)
+            if store.apps.isEmpty { Text("Nothing is playing").foregroundStyle(Color.soft) }
             ForEach(store.apps) { AppRow(app: $0) }
             HStack(spacing: 32) {
                 Toggle("Even loudness", isOn: $store.settings.levels)
                 Toggle("Lower during calls", isOn: $store.settings.ducks)
             }
             .toggleStyle(SlideSwitch())
-            .padding(.top, 14)
+            .padding(.top, Look.near)
+        }
+    }
+}
+
+/// The mixer's columns, shared by every row.
+private enum Column {
+    static let icon: CGFloat = 24, name: CGFloat = 92, percent: CGFloat = 36, curve: CGFloat = 26, gap: CGFloat = 10
+}
+
+/// The whole output's volume, over the apps that share it.
+private struct MasterRow: View {
+    @Binding var volume: Double
+
+    var body: some View {
+        HStack(spacing: Column.gap) {
+            Text("Volume").font(.otho(15, bold: true)).frame(width: Column.icon + Column.gap + Column.name, alignment: .leading).accessibilityHidden(true)
+            Fader(name: "Master volume", value: $volume, dot: 18).help("Master volume, up to 200%")
+            Text(volume, format: .percent.precision(.fractionLength(0))).font(.otho(15, bold: true))
+                .frame(width: Column.percent + Column.gap + Column.curve, alignment: .trailing)
+                .onTapGesture(count: 2) { volume = 1 }.accessibilityHidden(true)
         }
     }
 }
@@ -29,25 +50,32 @@ struct AppRow: View {
     private var volume: Binding<Double> { Binding(get: { settings.volume }, set: { v in store.setApp(app.key) { $0.volume = v } }) }
 
     var body: some View {
-        VStack(spacing: 10) {
-            HStack(spacing: 10) {
-                if let icon = app.icon { Image(nsImage: icon).resizable().frame(width: 24, height: 24) }
-                Text(app.name).font(.plate(13, .medium)).lineLimit(1).frame(width: 96, alignment: .leading).help(app.name)
-                    .foregroundStyle(app.isPlaying ? Color.ink : Color.inkSoft)
+        VStack(spacing: Look.near) {
+            HStack(spacing: Column.gap) {
+                if let icon = app.icon { Image(nsImage: icon).resizable().frame(width: Column.icon, height: Column.icon) }
+                Text(app.name).font(.otho(13)).lineLimit(1).frame(width: Column.name, alignment: .leading).help(app.name)
+                    .foregroundStyle(app.isPlaying ? Color.ink : Color.soft)
                 Fader(name: "\(app.name) volume", value: volume)
                 Text(settings.volume, format: .percent.precision(.fractionLength(0)))
-                    .font(.plate(12)).foregroundStyle(Color.inkSoft).frame(width: 36, alignment: .trailing)
+                    .font(.otho(12)).foregroundStyle(Color.soft).frame(width: Column.percent, alignment: .trailing)
                     .onTapGesture(count: 2) { volume.wrappedValue = 1 }
                 Button { store.expanded = isOpen ? nil : .app(app.key) } label: {
-                    Image(systemName: isOpen ? "chevron.up" : "slider.vertical.3").font(.system(size: 10, weight: .semibold))
+                    Group {
+                        if isOpen {
+                            Image(systemName: "chevron.up").font(.system(size: 10, weight: .semibold)).foregroundStyle(Color.ink)
+                        } else {
+                            SmallCurve(tone: settings.tone)
+                        }
+                    }
+                    .frame(width: Column.curve, height: Column.icon)
                 }
-                .buttonStyle(SmallRoundKey(isOn: settings.tone != nil))
+                .buttonStyle(Press())
                 .help("Equalizer")
                 .accessibilityLabel("\(app.name) equalizer")
             }
             if isOpen {
-                ToneEditor(tone: settings.tone ?? .flat, height: 150, selected: $selected) { p in store.setApp(app.key) { $0.tone = p } }
-                    .padding(.horizontal, Plate.glassInset - Plate.inset).padding(.bottom, 6)
+                ToneEditor(tone: settings.tone ?? .flat, height: 160, selected: $selected) { p in store.setApp(app.key) { $0.tone = p } }
+                    .padding(.bottom, 20)
                     .transition(.scale(scale: 0.96, anchor: .topTrailing).combined(with: .opacity))
             }
         }
@@ -55,11 +83,23 @@ struct AppRow: View {
     }
 }
 
-private struct SmallRoundKey: ButtonStyle {
-    let isOn: Bool
+/// The app's own curve, in red; a plain bell while it has none.
+private struct SmallCurve: View {
+    let tone: Preset?
 
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label.foregroundStyle(isOn ? Color.glass : Color.ink).frame(width: 24, height: 24)
-            .background(KeySurface(shape: Circle(), isOn: isOn, isPressed: configuration.isPressed)).contentShape(Circle())
+    var body: some View {
+        let bands = tone?.bands ?? [Band(kind: .peak, frequency: 630, gain: 9, q: 0.5)]
+        Canvas { ctx, size in
+            let line: CGFloat = tone == nil ? 1.5 : 2.5, steps = 40
+            let levels = (0...steps).map { Curve.response(Curve.heard(bands, in: .left), at: 20 * pow(1000, Double($0) / Double(steps))) }
+            let range = max(9, levels.map(abs).max() ?? 0)
+            // The plain bell only rises, so it hangs lower to look centred.
+            let middle = size.height * (tone == nil ? 0.7 : 0.5)
+            let points = levels.enumerated().map { i, db in
+                CGPoint(x: line / 2 + (size.width - line) * CGFloat(i) / CGFloat(steps), y: middle - (size.height - line) / 2 * db / range)
+            }
+            ctx.stroke(Path { $0.addLines(points) }, with: .color(tone == nil ? .soft : .signal), style: StrokeStyle(lineWidth: line, lineCap: .round, lineJoin: .round))
+        }
+        .frame(height: 20)
     }
 }

@@ -17,7 +17,7 @@ enum Snapshot {
             for dark in [true, false] {
                 let store = makeStore()
                 prepare(store)
-                let host = NSHostingView(rootView: PanelView(selected: name == "bands" ? store.profile.tone.bands.last?.id : nil).environmentObject(store).environment(\.controlActiveState, .key).background(Color.faceplate))
+                let host = NSHostingView(rootView: PanelView(selected: name == "bands" ? store.profile.tone.bands.last?.id : nil, naming: name == "naming").environmentObject(store).environment(\.controlActiveState, .key).background(Color.ground))
                 host.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
                 let window = NSWindow(contentRect: .init(origin: .init(x: -5000, y: -5000), size: host.fittingSize),
                                       styleMask: .borderless, backing: .buffered, defer: false)
@@ -37,11 +37,23 @@ enum Snapshot {
                 window.orderOut(nil)
             }
         }
+        let size = StatusPanel.icon.size, scale = 2.0
+        if let ctx = CGContext(data: nil, width: Int(size.width * scale), height: Int(size.height * scale), bitsPerComponent: 8, bytesPerRow: 0,
+                               space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) {
+            ctx.scaleBy(x: scale, y: scale)
+            NSGraphicsContext.current = NSGraphicsContext(cgContext: ctx, flipped: false)
+            StatusPanel.icon.draw(in: NSRect(origin: .zero, size: size))
+            if let image = ctx.makeImage() {
+                try? NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:])?.write(to: folder.appendingPathComponent("menubar.png"))
+            }
+        }
         exit(0)
     }
 
     private static let states: [(String, (Store) -> Void)] = [
         ("panel", { _ in }),
+        ("off", { $0.settings.enabled = false }),
+        ("naming", { _ in }),
         ("output", { $0.expanded = .output; $0.profile.stage.crossfeed = true }),
         ("shortcuts", { $0.settings.shortcuts[.toggle] = Shortcut(keyCode: 14, modifiers: 0, label: "⌃⌥E"); $0.expanded = .shortcuts }),
         ("bands", { s in
@@ -54,7 +66,7 @@ enum Snapshot {
         ("tasting", { $0.startTasting() }),
         ("app", { $0.expanded = .app("com.apple.Music") }),
         ("speakers", { s in s.settings = SavedState() }),
-        ("error", { $0.error = "Audio capture is off. Allow Tonal in System Settings › Privacy & Security › Screen & System Audio Recording. (-1)" }),
+        ("error", { $0.error = "Audio capture is off. Allow Otho in System Settings › Privacy & Security › Screen & System Audio Recording. (-1)" }),
     ]
 
     private static func makeStore() -> Store {

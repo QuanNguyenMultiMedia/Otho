@@ -330,11 +330,11 @@ final class Store: ObservableObject {
     func setLaunchAtLogin(_ on: Bool) {
         // Opened from the download, macOS runs a temporary copy that is gone at the next login.
         if on, Bundle.main.bundlePath.contains("/AppTranslocation/") {
-            error = "Move Tonal to the Applications folder first."
+            error = "Move Otho to the Applications folder first."
             return
         }
         do { on ? try SMAppService.mainApp.register() : try SMAppService.mainApp.unregister() } catch { self.error = error.localizedDescription }
-        if on, SMAppService.mainApp.status == .requiresApproval { error = "Allow Tonal in System Settings › General › Login Items." }
+        if on, SMAppService.mainApp.status == .requiresApproval { error = "Allow Otho in System Settings › General › Login Items." }
         launchAtLogin = SMAppService.mainApp.status == .enabled
     }
 

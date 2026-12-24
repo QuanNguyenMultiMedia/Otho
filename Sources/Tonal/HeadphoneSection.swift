@@ -11,14 +11,14 @@ struct HeadphoneSection: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            TextField("Model", text: $query, prompt: Text("Model").foregroundStyle(Color.inkSoft)).font(.plate(18)).ruled(.ink)
+            TextField("Model", text: $query, prompt: Text("Model").foregroundStyle(Color.soft)).font(.otho(17)).ruled(.ink)
                 .focused($focused)
                 .padding(.bottom, 8)
             if let failure = catalog.failure {
                 HStack {
-                    Text(failure).font(.plate(12, .medium)).foregroundStyle(Color.alarm).fixedSize(horizontal: false, vertical: true)
+                    Text(failure).font(.otho(12, bold: true)).foregroundStyle(Color.alarm).fixedSize(horizontal: false, vertical: true)
                     Spacer()
-                    Button("Retry") { Task { await catalog.load() } }.buttonStyle(BarKeyStyle())
+                    Button("Retry") { Task { await catalog.load() } }.buttonStyle(Word(chosen: true))
                 }
             } else if let list = catalog.catalog {
                 let found = list.search(query, limit: 6)
@@ -34,21 +34,21 @@ struct HeadphoneSection: View {
                         }
                         .padding(.vertical, 5)
                     }
-                    .buttonStyle(PrintStyle())
+                    .buttonStyle(Press())
                     .disabled(picking != nil)
                 }
-                if found.isEmpty, !query.isEmpty { Text("No matches").foregroundStyle(Color.inkSoft).padding(.vertical, 5) }
+                if found.isEmpty, !query.isEmpty { Text("No matches").foregroundStyle(Color.soft).padding(.vertical, 5) }
             } else {
                 ProgressView().controlSize(.small)
             }
-            HStack(spacing: 10) {
+            HStack(spacing: 20) {
                 Button("Import file…") { store.importCorrection() }
                 if store.profile.correction != nil { Button("Remove") { store.setCorrection(nil) } }
                 Spacer()
                 Button("Close") { store.expanded = nil }
             }
-            .buttonStyle(BarKeyStyle())
-            .padding(.top, 14)
+            .buttonStyle(Word())
+            .padding(.top, 16)
         }
         .task {
             // The output is often named after the headphones: start from there.
@@ -67,41 +67,38 @@ struct TastingView: View {
     let side: TasteTest.Side
 
     var body: some View {
-        VStack(spacing: 18) {
-            Glass {
-                VStack(spacing: 20) {
-                    HStack(alignment: .firstTextBaseline) {
-                        Text(TasteTest.regions[min(test.region, TasteTest.regions.count - 1)].name).font(.plate(22, .medium))
-                        Spacer()
-                        Text("\(test.region + 1) of \(TasteTest.regions.count)").font(.plate(12)).foregroundStyle(Color.print.opacity(0.62))
-                    }
-                    HStack(spacing: 0) {
-                        choice("A", .a)
-                        Color.print.opacity(0.2).frame(width: 1)
-                        choice("B", .b)
-                    }
-                    .fixedSize(horizontal: false, vertical: true)
+        VStack(spacing: 0) {
+            HStack(spacing: 16) {
+                Face(wearing: true, skin: .signal, ground: .ground).frame(height: 56).accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: Look.tight) {
+                    Text(TasteTest.regions[min(test.region, TasteTest.regions.count - 1)].name).font(.otho(20, bold: true))
+                    Text("\(test.region + 1) of \(TasteTest.regions.count)").foregroundStyle(Color.soft)
                 }
-                .padding(.top, 14).padding(.bottom, 20)
+                Spacer(minLength: 0)
             }
-            .padding(.horizontal, Plate.glassInset)
-            HStack(spacing: 10) {
+            HStack(spacing: 0) {
+                choice("A", .a)
+                choice("B", .b)
+            }
+            .padding(.top, 24)
+            HStack(spacing: 20) {
                 Button("Cancel") { store.listening = .normal }
                 Spacer()
                 Button("Same") { store.answer(nil) }
-                Button(side == .a ? "Prefer A" : "Prefer B") { store.answer(side) }.buttonStyle(BarKeyStyle(isOn: true))
+                Button(side == .a ? "Prefer A" : "Prefer B") { store.answer(side) }.buttonStyle(Word(chosen: true))
             }
-            .buttonStyle(BarKeyStyle())
-            .padding(.horizontal, Plate.inset)
+            .buttonStyle(Word())
+            .padding(.top, 24)
         }
+        .padding(.horizontal, Look.inset)
     }
 
     private func choice(_ name: String, _ s: TasteTest.Side) -> some View {
         Button { store.listening = .tasting(test, s) } label: {
-            Text(name).font(.plate(120, .bold)).foregroundStyle(side == s ? Color.signal : Color.print.opacity(0.28))
+            Text(name).font(.otho(128, bold: true)).foregroundStyle(side == s ? Color.signal : Color.off)
                 .frame(maxWidth: .infinity)
         }
-        .buttonStyle(PrintStyle())
+        .buttonStyle(Press())
         .accessibilityAddTraits(side == s ? .isSelected : [])
     }
 }

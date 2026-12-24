@@ -8,8 +8,8 @@ struct ShortcutsSection: View {
     @State private var monitor: Any?
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Toggle("Open at login", isOn: Binding(get: { store.launchAtLogin }, set: store.setLaunchAtLogin)).toggleStyle(SlideSwitch()).padding(.bottom, 10)
+        VStack(alignment: .leading, spacing: Look.tight) {
+            Toggle("Open at login", isOn: Binding(get: { store.launchAtLogin }, set: store.setLaunchAtLogin)).toggleStyle(SlideSwitch()).padding(.bottom, Look.tight)
             row("Equalizer on or off", .toggle)
             row("Next preset", .nextPreset)
             row("Original while held", .original)
@@ -20,15 +20,16 @@ struct ShortcutsSection: View {
     private func row(_ name: String, _ action: ShortcutAction) -> some View {
         let shortcut = store.settings.shortcuts[action]
         return HStack(spacing: 8) {
-            Text(name).font(.plate(12))
+            Text(name).font(.otho(12))
             Spacer()
-            if store.takenShortcuts.contains(action) { Text("In use by another app").font(.plate(11)).foregroundStyle(Color.alarm) }
+            if store.takenShortcuts.contains(action) { Text("In use by another app").font(.otho(11)).foregroundStyle(Color.alarm) }
             if shortcut != nil, recording != action {
                 Button { store.settings.shortcuts[action] = nil } label: { Image(systemName: "xmark").font(.system(size: 10, weight: .semibold)).frame(width: 24, height: 24) }
-                    .buttonStyle(PrintStyle()).accessibilityLabel("Remove shortcut")
+                    .buttonStyle(Press()).accessibilityLabel("Remove shortcut")
             }
-            Button(recording == action ? "Press keys" : shortcut?.label ?? "Record") { recording == action ? stop() : start(action) }.buttonStyle(BarKeyStyle(isOn: recording == action))
+            Button(recording == action ? "Press keys" : shortcut?.label ?? "Record") { recording == action ? stop() : start(action) }.buttonStyle(Word(chosen: recording == action))
         }
+        .frame(height: 24)
     }
 
     private func start(_ action: ShortcutAction) {

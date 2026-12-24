@@ -1,9 +1,11 @@
 """Draws every Otho logo file from one set of numbers: a hand-cut smiling head, also the last "o" of the name, wearing one earbud.
 
-Usage: python3 build.py. It also writes the app's copy, TonalPhone/Sources/App/FaceShape.swift.
+Usage: python3 build.py. It also writes the apps' copy, Sources/Tonal/Face/FaceShape.swift, and the Mac icon, Otho.icns.
 """
 from math import cos, exp, hypot, radians, sin
 from pathlib import Path
+from subprocess import run
+from tempfile import TemporaryDirectory
 
 RED, INK, WHITE = "#E8272B", "#111111", "#FFFFFF"
 HEAD, WOBBLE, NOSE, NOSE_WIDTH, NOSE_AT = 200, ((2, 3, 250), (3, 2.5, 200)), 23, 9.5, 8   # radius; (waves, height, phase); height, width and place in degrees
@@ -81,9 +83,9 @@ def ground(w: int, h: int, fill: str) -> str:
 
 
 def swift() -> str:
-    """The same curves for the app, as x and y of each start, handle, handle and end."""
+    """The same curves for the apps, as x and y of each start, handle, handle and end."""
     row = lambda c: "        [" + ", ".join(f"{v:.1f}" for q in c for v in q) + "],\n"
-    return ("// Written by Tonal/art/logo/build.py; change the numbers there.\nenum FaceShape {\n"
+    return ("// Written by art/logo/build.py; change the numbers there.\nenum FaceShape {\n"
             f"    static let line = {LINE:.1f}\n    static let eye = [{', '.join(f'{v:.1f}' for q in EYE for v in q)}]\n"
             f"    static let smile = [{', '.join(f'{v:.1f}' for q in SMILE for v in q)}]\n    static let head: [[Double]] = [\n"
             + "".join(map(row, head())) + "    ]\n}\n")
@@ -98,4 +100,12 @@ tile = f'<rect width="300" height="300" rx="68" fill="{RED}"/>' + at(145, 150, 0
 svg("sheet.svg", "0 0 2400 1500", ground(2400, 1500, WHITE) + at(430, 450, 1.25, face(RED, WHITE)) + at(980, 330, 1.45, word(INK, RED, WHITE))
     + at(180, 1000, 1, tile) + at(690, 1150, 0.4, face(RED, WHITE)) + at(890, 1150, 0.2, face(RED, WHITE)) + at(1000, 1150, 0.08, face(RED, WHITE, 22))
     + at(1220, 1150, 0.4, face(INK, WHITE)) + f'<rect x="1480" y="1000" width="730" height="300" fill="{INK}"/>' + at(1604, 1125, 0.6, word(WHITE, WHITE, INK)))
-Path(__file__).parents[3].joinpath("TonalPhone/Sources/App/FaceShape.swift").write_text(swift())
+Path(__file__).resolve().parents[2].joinpath("Sources/Tonal/Face/FaceShape.swift").write_text(swift())
+
+# Mac icons carry their own rounded tile and margin.
+svg("icon-mac.svg", "0 0 1024 1024", f'<rect x="100" y="100" width="824" height="824" rx="186" fill="{RED}"/>' + at(496, 512, 1.29, face(WHITE, RED)))
+with TemporaryDirectory(suffix=".iconset") as folder:
+    for size in (16, 32, 128, 256, 512):
+        for scale, tail in ((1, ""), (2, "@2x")):
+            run(["rsvg-convert", "-w", str(size * scale), Path(__file__).with_name("icon-mac.svg"), "-o", f"{folder}/icon_{size}x{size}{tail}.png"], check=True)
+    run(["iconutil", "-c", "icns", folder, "-o", Path(__file__).with_name("Otho.icns")], check=True)

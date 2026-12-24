@@ -2,12 +2,13 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
 <key>CFBundleIdentifier</key><string>com.quan.tonal</string>
-<key>CFBundleName</key><string>Tonal</string>
-<key>CFBundleExecutable</key><string>Tonal</string>
+<key>CFBundleName</key><string>Otho</string>
+<key>CFBundleExecutable</key><string>Otho</string>
+<key>CFBundleIconFile</key><string>Otho</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>CFBundleShortVersionString</key><string>1.3</string>
 <key>CFBundleVersion</key><string>5</string>
 <key>LSMinimumSystemVersion</key><string>15.0</string>
 <key>LSUIElement</key><true/>
-<key>NSAudioCaptureUsageDescription</key><string>Tonal routes system audio through its equalizer and per-app volume.</string>
+<key>NSAudioCaptureUsageDescription</key><string>Otho routes system audio through its equalizer and per-app volume.</string>
 </dict></plist>

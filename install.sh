@@ -1,12 +1,13 @@
 #!/bin/zsh
-# Builds Tonal, bundles it, signs it with a valid Apple Development identity and installs it to /Applications.
+# Builds Otho, bundles it, signs it with a valid Apple Development identity and installs it to /Applications.
 set -e
 cd "$(dirname "$0")"
 swift build -c release
-APP=build/Tonal.app
-mkdir -p $APP/Contents/MacOS
-cp .build/release/Tonal $APP/Contents/MacOS/
+APP=build/Otho.app
+mkdir -p $APP/Contents/MacOS $APP/Contents/Resources
+cp .build/release/Otho $APP/Contents/MacOS/
 cp Info.plist $APP/Contents/
+cp art/logo/Otho.icns $APP/Contents/Resources/
 # Sign with a stable identity: macOS ties the audio-capture permission to the signature's designated
 # requirement. Ad-hoc signing changes it on every build, the grant stops matching, and taps hang ~90 s then stay silent.
 # `find-identity -v` still lists certificates Apple has revoked, and a revoked signature makes launchd refuse to
@@ -22,8 +23,10 @@ pick_identity() {
 SIGN_ID=${TONAL_SIGN_ID:-$(pick_identity)}
 if [ -z "$SIGN_ID" ]; then echo "No unrevoked Apple Development identity; set TONAL_SIGN_ID" >&2; exit 1; fi
 codesign --force --options runtime --sign "$SIGN_ID" $APP
-# Never replace a running Tonal with a bundle that won't launch.
+# Never replace a running copy with a bundle that won't launch.
 codesign --verify --strict $APP
-pkill -x Tonal && while pgrep -x Tonal >/dev/null; do sleep 0.1; done || true
-ditto $APP /Applications/Tonal.app
-open /Applications/Tonal.app
+# Up to 1.3 the app was called Tonal; both share one identity, so only one may run.
+for name in Tonal Otho; do pkill -x $name && while pgrep -x $name >/dev/null; do sleep 0.1; done || true; done
+ditto $APP /Applications/Otho.app
+if [ -d /Applications/Tonal.app ]; then echo "Tonal.app is still in Applications. Move it to the Trash: Otho replaces it."; fi
+open /Applications/Otho.app
