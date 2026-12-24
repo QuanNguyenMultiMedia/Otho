@@ -6,8 +6,8 @@
 <key>CFBundleExecutable</key><string>Otho</string>
 <key>CFBundleIconFile</key><string>Otho</string>
 <key>CFBundlePackageType</key><string>APPL</string>
-<key>CFBundleShortVersionString</key><string>1.4</string>
-<key>CFBundleVersion</key><string>6</string>
+<key>CFBundleShortVersionString</key><string>1.4.1</string>
+<key>CFBundleVersion</key><string>7</string>
 <key>LSMinimumSystemVersion</key><string>15.0</string>
 <key>LSUIElement</key><true/>
 <key>NSAudioCaptureUsageDescription</key><string>Otho routes system audio through its equalizer and per-app volume.</string>
