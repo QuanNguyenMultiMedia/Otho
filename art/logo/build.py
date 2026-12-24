@@ -1,4 +1,4 @@
-"""Draws every Nikomimi logo file from one set of numbers: a hand-cut smiling head, also the "o" of the name, wearing one earbud.
+"""Draws every Otho logo file from one set of numbers: a hand-cut smiling head, also the last "o" of the name, wearing one earbud.
 
 Usage: python3 build.py. It also writes the app's copy, TonalPhone/Sources/App/FaceShape.swift.
 """
@@ -67,17 +67,9 @@ def strokes(ink: str, *lines: str) -> str:
 
 
 def word(ink: str, skin: str, hole: str) -> str:
-    """nikomimi, x-height -11 to 217."""
-    i = lambda x: f"M{x} 200V8M{x} -62V-61"
-    m = lambda x: "".join([f"M{x} 200V6"] + [f"M{a} 80C{a} 30 {a + 28} 4 {a + 60} 4S{a + 116} 30 {a + 116} 80V200" for a in (x, x + 116)])
-    return (strokes(ink, "M0 200V6M0 84C0 30 32 4 70 4S138 30 138 84V200", i(212), "M286 200V-90M286 128L392 6M326 84L400 200",
-                    m(728), i(1034), m(1108), i(1414)) + at(556, 102, 0.55, face(skin, hole)))
-
-
-def kana(ink: str) -> str:
-    """\u30cb\u30b3\u30df\u30df"""
-    mi = lambda x: f"M{x + 12} 22L{x + 142} 48M{x + 6} 92L{x + 136} 118M{x} 162L{x + 152} 194"
-    return strokes(ink, "M20 40H150M0 170H172", "M250 40H400V170M244 170H400", mi(484), mi(714))
+    """otho, x-height -11 to 217."""
+    return (strokes(ink, "M194 103A97 97 0 1 1 0 103A97 97 0 1 1 194 103", "M280 -58V140Q280 200 336 200H344M234 6H344",
+                    "M416 200V-90M416 84C416 30 448 4 486 4S554 30 554 84V200") + at(711, 102, 0.55, face(skin, hole)))
 
 
 def svg(name: str, box: str, body: str) -> None:
@@ -101,10 +93,9 @@ svg("mark.svg", "-215 -215 460 430", face(RED, WHITE))
 svg("mark-mono.svg", "-215 -215 460 430", face(INK, WHITE))
 svg("mark-small.svg", "-215 -215 460 430", face(RED, WHITE, line=22))
 svg("icon.svg", "0 0 1024 1024", ground(1024, 1024, RED) + at(492, 512, 1.6, face(WHITE, RED)))
-svg("wordmark.svg", "-30 -120 1475 350", word(INK, RED, WHITE))
-svg("kana.svg", "-20 0 910 220", kana(INK))
+svg("wordmark.svg", "-30 -120 880 350", word(INK, RED, WHITE))
 tile = f'<rect width="300" height="300" rx="68" fill="{RED}"/>' + at(145, 150, 0.47, face(WHITE, RED))
-svg("sheet.svg", "0 0 2400 1500", ground(2400, 1500, WHITE) + at(430, 450, 1.25, face(RED, WHITE)) + at(960, 360, 0.86, word(INK, RED, WHITE)) + at(952, 640, 0.4, kana(INK))
+svg("sheet.svg", "0 0 2400 1500", ground(2400, 1500, WHITE) + at(430, 450, 1.25, face(RED, WHITE)) + at(980, 330, 1.45, word(INK, RED, WHITE))
     + at(180, 1000, 1, tile) + at(690, 1150, 0.4, face(RED, WHITE)) + at(890, 1150, 0.2, face(RED, WHITE)) + at(1000, 1150, 0.08, face(RED, WHITE, 22))
-    + at(1220, 1150, 0.4, face(INK, WHITE)) + f'<rect x="1480" y="1000" width="730" height="300" fill="{INK}"/>' + at(1580, 1125, 0.37, word(WHITE, WHITE, INK)))
+    + at(1220, 1150, 0.4, face(INK, WHITE)) + f'<rect x="1480" y="1000" width="730" height="300" fill="{INK}"/>' + at(1604, 1125, 0.6, word(WHITE, WHITE, INK)))
 Path(__file__).parents[3].joinpath("TonalPhone/Sources/App/FaceShape.swift").write_text(swift())
