@@ -7,7 +7,7 @@
 
 A free menu bar equalizer for Mac, with separate volume for each app.
 
-**[Download](https://github.com/QuanNguyenMultiMedia/Tonal/releases/latest/download/Otho.zip)** for macOS 15 or later
+**[Download](https://github.com/QuanNguyenMultiMedia/Otho/releases/latest/download/Otho.zip)** for macOS 15 or later
 
 <p align="center">
   <img src="art/panel.png" alt="The Otho panel in light and dark: an equalizer curve over the live spectrum, the output and headphone correction, the volume, and faders for FaceTime, Music and Safari" width="840">
@@ -31,8 +31,8 @@ If the sound stops, open Otho again.
 Needs Xcode 16.
 
 ```sh
-git clone https://github.com/QuanNguyenMultiMedia/Tonal.git
-cd Tonal
+git clone https://github.com/QuanNguyenMultiMedia/Otho.git
+cd Otho
 TONAL_SIGN_ID=- ./install.sh
 ```
 

@@ -3,8 +3,8 @@ import TonalCore
 
 /// Asks GitHub for the latest release at launch and once a day after that.
 enum UpdateCheck {
-    static let page = URL(string: "https://github.com/QuanNguyenMultiMedia/Tonal/releases/latest")!
-    private static let api = URL(string: "https://api.github.com/repos/QuanNguyenMultiMedia/Tonal/releases/latest")!
+    static let page = URL(string: "https://github.com/QuanNguyenMultiMedia/Otho/releases/latest")!
+    private static let api = URL(string: "https://api.github.com/repos/QuanNguyenMultiMedia/Otho/releases/latest")!
 
     private struct Release: Decodable { let tag_name: String }
 
