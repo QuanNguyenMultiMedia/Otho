@@ -250,7 +250,7 @@ struct ToneEditor: View {
     var isDimmed = false
     var height: CGFloat = 232
     @Binding var selected: UUID?
-    /// True while the sounds are laid out under the curve. A selected band takes their place.
+    /// True while the sounds are laid out under the name. They stay while a band is selected, so the curve never moves under the pointer.
     @Binding var picking: Bool
     var onImport: (() -> Void)?
     /// Set for the master curve, which adds its head and words. True while the preset is being named; the name turns
@@ -271,18 +271,20 @@ struct ToneEditor: View {
                 }
             }
             .padding(.horizontal, Look.inset)
-            CurveEditor(tone: tone, foundation: foundation, live: live, isDimmed: isDimmed, selected: $selected, onChange: onChange)
-                .frame(height: height).padding(.top, Look.near)
-            if let band = tone.bands.first(where: { $0.id == selected }) {
-                BandControls(tone: tone, band: band, selected: $selected, onChange: onChange).padding(.horizontal, Look.inset).padding(.top, Look.apart)
-                    .transition(Motion.opening)
-            } else if picking {
+            if picking {
                 SoundPicker(tone: tone, onImport: onImport) { next in
                     // The curve swings over to the new sound.
                     withAnimation(Motion.swing) { onChange(next.following(tone)) }
+                    selected = nil
                 }
                 .padding(.horizontal, Look.inset).padding(.top, Look.apart)
                 .transition(Motion.opening)
+            }
+            CurveEditor(tone: tone, foundation: foundation, live: live, isDimmed: isDimmed, selected: $selected, onChange: onChange)
+                .frame(height: height).padding(.top, picking ? Look.apart : Look.near)
+            if let band = tone.bands.first(where: { $0.id == selected }) {
+                BandControls(tone: tone, band: band, selected: $selected, onChange: onChange).padding(.horizontal, Look.inset).padding(.top, Look.apart)
+                    .transition(Motion.opening)
             }
         }
     }
@@ -301,20 +303,19 @@ struct ToneEditor: View {
 
     /// The sound's name, which opens the others.
     private var menu: some View {
-        let isMain = naming != nil, isOpen = picking && selected == nil, name = store.displayName(tone)
+        let isMain = naming != nil, name = store.displayName(tone)
         return Button {
-            picking = !isOpen
-            selected = nil
+            picking.toggle()
         } label: {
             HStack(spacing: Look.tight) {
                 // Only the panel's own sound may take a second line.
                 Text(name).font(.otho(isMain ? .display : .lead, bold: true)).lineLimit(isMain ? 2 : 1).minimumScaleFactor(isMain ? 0.7 : 1).multilineTextAlignment(.leading)
                     .turns(with: tone.name)
                 Image(systemName: "chevron.down").font(.system(size: 11, weight: .semibold)).foregroundStyle(Color.soft)
-                    .rotationEffect(.degrees(isOpen ? 180 : 0)).accessibilityHidden(true)
+                    .rotationEffect(.degrees(picking ? 180 : 0)).accessibilityHidden(true)
             }
         }
-        .buttonStyle(Press()).accessibilityLabel("Sound: \(name)").accessibilityHint(isOpen ? "Closes the sounds" : "Shows the sounds")
+        .buttonStyle(Press()).accessibilityLabel("Sound: \(name)").accessibilityHint(picking ? "Closes the sounds" : "Shows the sounds")
     }
 }
 
@@ -351,7 +352,7 @@ private struct PresetName: View {
     }
 }
 
-/// Every sound as the form it makes. It stays open while sounds are tried, and the curve above follows each one.
+/// Every sound as the form it makes. It stays open while sounds are tried, and the curve below follows each one.
 struct SoundPicker: View {
     @EnvironmentObject var store: Store
     let tone: Preset
