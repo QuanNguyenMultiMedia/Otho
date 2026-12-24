@@ -16,13 +16,13 @@ struct PanelView: View {
                            isDimmed: !store.settings.enabled || store.listening != .normal, selected: $selected,
                            onImport: { selected = nil; store.importPreset() }, naming: $naming) { store.profile.tone = $0 }
             }
-            SourceStrip().padding(.horizontal, Look.inset).padding(.top, Look.apart)
-            AppsList().padding(.horizontal, Look.inset).padding(.top, Look.apart)
-            footer.padding(.horizontal, Look.inset).padding(.top, Look.apart).padding(.bottom, 20)
+            SourceStrip().padding(.horizontal, Look.inset).padding(.top, Look.far)
+            AppsList().padding(.horizontal, Look.inset).padding(.top, Look.far)
+            footer.padding(.horizontal, Look.inset).padding(.top, Look.far).padding(.bottom, Look.apart)
         }
-        .padding(.top, 20)
+        .padding(.top, Look.apart)
         .frame(width: Look.width)
-        .font(.otho(13)).foregroundStyle(Color.ink)
+        .font(.otho(.body)).foregroundStyle(Color.ink)
         .animation(.easeOut(duration: 0.2), value: naming)
         .animation(.easeOut(duration: 0.2), value: store.expanded)
         .onChange(of: store.outputUID) { selected = nil; naming = false }
@@ -51,27 +51,27 @@ struct PanelView: View {
     }
 
     private func notice(_ text: String, color: Color, @ViewBuilder action: () -> some View) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: 16) {
-            Text(text).font(.otho(12, bold: true)).lineSpacing(3).foregroundStyle(color).fixedSize(horizontal: false, vertical: true)
+        HStack(alignment: .firstTextBaseline, spacing: Look.near) {
+            Text(text).font(.otho(.body, bold: true)).lineSpacing(4).foregroundStyle(color).fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 0)
             action().buttonStyle(Word(chosen: true)).fixedSize()
         }
-        .padding(.horizontal, Look.inset).padding(.bottom, 24)
+        .padding(.horizontal, Look.inset).padding(.bottom, Look.apart)
     }
 
     private var footer: some View {
         VStack(alignment: .leading, spacing: 0) {
             if store.expanded == .shortcuts {
-                ShortcutsSection().padding(.bottom, 32).transition(.scale(scale: 0.96, anchor: .bottomTrailing).combined(with: .opacity))
+                SettingsSection().padding(.bottom, Look.far).transition(.scale(scale: 0.96, anchor: .bottomTrailing).combined(with: .opacity))
             }
-            HStack(alignment: .lastTextBaseline, spacing: 20) {
+            HStack(alignment: .lastTextBaseline, spacing: Look.apart) {
                 Wordmark(height: 22)
                 Spacer()
-                if let update = store.update { Link("Get \(update)", destination: UpdateCheck.page).foregroundStyle(Color.signal).font(.otho(13, bold: true)) }
+                if let update = store.update { Link("Get \(update)", destination: UpdateCheck.page).foregroundStyle(Color.signal).font(.otho(.body, bold: true)) }
                 Button(store.expanded == .shortcuts ? "Done" : "Settings") { store.expanded = store.expanded == .shortcuts ? nil : .shortcuts }
                 Button("Quit") { NSApp.terminate(nil) }
             }
-            .buttonStyle(Word())
+            .buttonStyle(Word(quiet: true))
         }
     }
 }
@@ -85,7 +85,7 @@ struct EqualizerButton: View {
     var body: some View {
         let isHeard = store.settings.enabled && store.listening == .normal
         Button { withAnimation(motion) { store.settings.enabled.toggle() } } label: {
-            Face(wearing: isHeard, skin: isHeard ? .signal : .off, ground: .ground).frame(height: 68)
+            Face(wearing: isHeard, skin: isHeard ? .signal : .off, ground: .ground).frame(height: Face.size)
                 .keyframeAnimator(initialValue: 0.0, trigger: reduceMotion ? "" : store.profile.tone.name) { face, tilt in
                     face.rotationEffect(.degrees(tilt), anchor: .bottom)
                 } keyframes: { _ in
@@ -106,8 +106,8 @@ struct CompareButton: View {
 
     var body: some View {
         // The bold word holds the width, so nothing beside it moves.
-        Text("Original").font(.otho(13, bold: true)).hidden()
-            .overlay(alignment: .leading) { Text("Original").font(.otho(13, bold: isHeld)).foregroundStyle(isHeld ? Color.signal : Color.ink).fixedSize() }
+        Text("Original").font(.otho(.body, bold: true)).hidden()
+            .overlay(alignment: .leading) { Text("Original").font(.otho(.body, bold: isHeld)).foregroundStyle(isHeld ? Color.signal : Color.ink).fixedSize() }
             .contentShape(Rectangle().inset(by: -4))
             .opacity(store.settings.enabled ? 1 : 0.35)
             .gesture(DragGesture(minimumDistance: 0)
@@ -131,16 +131,16 @@ struct SourceStrip: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            HStack(alignment: .top, spacing: 14) {
+            HStack(alignment: .top, spacing: Look.near) {
                 cell("Output", store.outputName, .output).frame(maxWidth: .infinity, alignment: .leading)
                 cell("Headphones", store.profile.correction?.name ?? "None", .headphones).frame(maxWidth: .infinity, alignment: .leading)
                 personal.fixedSize()
             }
             if store.expanded == .output {
-                OutputSection().padding(.top, 20).transition(.scale(scale: 0.96, anchor: .topLeading).combined(with: .opacity))
+                OutputSection().padding(.top, Look.apart).transition(.scale(scale: 0.96, anchor: .topLeading).combined(with: .opacity))
             }
             if store.expanded == .headphones {
-                HeadphoneSection(catalog: store.catalog).padding(.top, 20).transition(.scale(scale: 0.96, anchor: .top).combined(with: .opacity))
+                HeadphoneSection(catalog: store.catalog).padding(.top, Look.apart).transition(.scale(scale: 0.96, anchor: .top).combined(with: .opacity))
             }
         }
     }
@@ -166,12 +166,12 @@ struct SourceStrip: View {
     }
 
     private func face(_ name: String, _ value: String, chevron: String?) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: Look.tight) {
             HStack(spacing: 4) {
-                Text(name).font(.otho(11)).foregroundStyle(Color.soft)
+                Text(name).font(.otho(.small)).foregroundStyle(Color.soft)
                 if let chevron { Image(systemName: chevron).font(.system(size: 8, weight: .bold)).foregroundStyle(Color.soft).accessibilityHidden(true) }
             }
-            Text(value).font(.otho(12, bold: true)).foregroundStyle(Color.ink).lineLimit(1)
+            Text(value).font(.otho(.body)).foregroundStyle(Color.ink).lineLimit(1)
                 .minimumScaleFactor(0.9).truncationMode(name == "Headphones" ? .middle : .tail)
         }
     }

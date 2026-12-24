@@ -2,6 +2,9 @@ import SwiftUI
 
 /// The smiling head from the logo; `FaceShape` holds its curves. It wears its earbud while the equalizer is in the sound.
 struct Face: View, Animatable {
+    /// Its height at the top of a panel.
+    static let size: CGFloat = 80
+
     let skin: Color
     let ground: Color
     /// 0 with the earbud out, 1 with it in. In between it slides through the edge of the head.

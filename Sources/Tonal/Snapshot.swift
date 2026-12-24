@@ -52,6 +52,7 @@ enum Snapshot {
 
     private static let states: [(String, (Store) -> Void)] = [
         ("panel", { _ in }),
+        ("long", { $0.profile.tone.name = "Tangzu Wan'er (Emerald)" }),
         ("off", { $0.settings.enabled = false }),
         ("naming", { _ in }),
         ("output", { $0.expanded = .output; $0.profile.stage.crossfeed = true }),

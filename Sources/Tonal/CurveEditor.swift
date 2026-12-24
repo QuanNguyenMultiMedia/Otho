@@ -65,7 +65,7 @@ struct CurveEditor: View {
                           isFoundationSplit: Curve.isSplit(foundation))
                     .frame(width: size.width, height: size.height)
                 ForEach([100.0, 1000, 10000], id: \.self) { freq in
-                    Text(freq < 1000 ? "\(Int(freq))" : "\(Int(freq / 1000))k").font(.otho(11)).foregroundStyle(Color.soft)
+                    Text(freq < 1000 ? "\(Int(freq))" : "\(Int(freq / 1000))k").font(.otho(.small)).foregroundStyle(Color.soft)
                         .position(x: x(freq, size.width), y: size.height + scaleHeight - 6).accessibilityHidden(true)
                 }
                 // By place, so the dots glide to where the next sound has them.
@@ -151,7 +151,7 @@ struct CurveEditor: View {
         form.addLine(to: CGPoint(x: size.width, y: points[last].y))
         form.addLine(to: CGPoint(x: size.width, y: zero))
         form.closeSubpath()
-        ctx.fill(form, with: .color(.ink.opacity(0.09)))
+        ctx.fill(form, with: .color(.ink.opacity(0.06)))
     }
 }
 
@@ -209,16 +209,16 @@ private struct CurvePlot: View, Animatable {
 
             for db in [6.0, -6] {
                 both(.soft) { ctx, color in
-                    ctx.draw(Text(db > 0 ? "+6" : "−6").font(.otho(11)).foregroundColor(color), at: CGPoint(x: size.width - Look.inset / 2, y: y(db)))
+                    ctx.draw(Text(db > 0 ? "+6" : "−6").font(.otho(.small)).foregroundColor(color), at: CGPoint(x: size.width - Look.inset / 2, y: y(db)))
                 }
             }
             if hasFoundation {
                 for curve in isFoundationSplit ? [2, 3] : [2] {
                     let line = Path { $0.addLines(points(curve)) }
-                    both(.soft) { ctx, color in ctx.stroke(line, with: .color(color), style: StrokeStyle(lineWidth: 1.25, lineJoin: .round)) }
+                    both(.soft) { ctx, color in ctx.stroke(line, with: .color(color), style: StrokeStyle(lineWidth: 1, lineJoin: .round)) }
                 }
             }
-            ctx.stroke(base, with: .color(.ink), lineWidth: 1.5)
+            ctx.stroke(base, with: .color(.ink), lineWidth: 1)
             // The right ear as a line over the left ear's form.
             guard isSplit else { return }
             let right = points(1)
@@ -235,7 +235,7 @@ private struct CurvePlot: View, Animatable {
             // Outside the pair, or inside when that would leave the plot.
             let above = mine.y < other.y ? mine.y > 28 : mine.y > size.height - 28
             both(color) { ctx, color in
-                ctx.draw(Text(name).font(.otho(12, bold: true)).foregroundColor(color),
+                ctx.draw(Text(name).font(.otho(.small, bold: true)).foregroundColor(color),
                          at: CGPoint(x: mine.x + 14, y: mine.y + (above ? -6 : 6)), anchor: above ? .bottomLeading : .topLeading)
             }
         }
@@ -253,7 +253,7 @@ struct BandControls: View {
     private static let channels: [(Channel, String)] = [(.both, "Both"), (.left, "Left"), (.right, "Right")]
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
+        VStack(alignment: .leading, spacing: Look.apart) {
             numbers
             HStack(spacing: 0) {
                 ForEach(Self.shapes, id: \.0) { kind, name in
@@ -266,7 +266,7 @@ struct BandControls: View {
                     .buttonStyle(Press()).help(name).accessibilityLabel(name).accessibilityAddTraits(isChosen ? .isSelected : [])
                 }
             }
-            HStack(spacing: 20) {
+            HStack(spacing: Look.apart) {
                 ForEach(Self.channels, id: \.0) { channel, name in
                     let isChosen = channel == band.channel
                     Button(name) { binding(\.channel).wrappedValue = channel }.buttonStyle(Word(chosen: isChosen)).accessibilityAddTraits(isChosen ? .isSelected : [])
@@ -278,13 +278,13 @@ struct BandControls: View {
                     selected = nil
                     onChange(p)
                 }
-                .buttonStyle(Word()).accessibilityLabel("Remove band")
+                .buttonStyle(Word(quiet: true)).accessibilityLabel("Remove band")
             }
         }
     }
 
     private var numbers: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 16) {
+        HStack(alignment: .firstTextBaseline, spacing: Look.near) {
             field("Hz", limited(\.frequency, 20...20000), format: .number.precision(.fractionLength(0)))
             if band.kind.hasGain { field("dB", limited(\.gain, -Preset.gainLimit...Preset.gainLimit), format: .number.precision(.fractionLength(1)).sign(strategy: .always(includingZero: false))) }
             field("Q", limited(\.q, 0.1...20), format: .number.precision(.fractionLength(2)))
@@ -293,8 +293,8 @@ struct BandControls: View {
 
     private func field(_ unit: String, _ value: Binding<Double>, format: FloatingPointFormatStyle<Double>) -> some View {
         VStack(alignment: .leading, spacing: 0) {
-            TextField(unit, value: value, format: TypedNumber(style: format, grouped: unit == "Hz")).textFieldStyle(.plain).font(.otho(26))
-            Text(unit).font(.otho(11)).foregroundStyle(Color.soft).accessibilityHidden(true)
+            TextField(unit, value: value, format: TypedNumber(style: format, grouped: unit == "Hz")).textFieldStyle(.plain).font(.otho(.lead))
+            Text(unit).font(.otho(.small)).foregroundStyle(Color.soft).accessibilityHidden(true)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }
@@ -398,14 +398,12 @@ struct ToneEditor: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: 16) {
+            HStack(spacing: Look.apart * 0.75) {
                 if let naming {
                     EqualizerButton()
                     if naming.wrappedValue { PresetName(tone: tone, isOpen: naming) } else { title(naming) }
                 } else {
                     menu
-                }
-                if naming?.wrappedValue != true {
                     Spacer(minLength: 0)
                     AddBandButton(tone: tone, selected: $selected, onChange: onChange)
                 }
@@ -414,7 +412,7 @@ struct ToneEditor: View {
             CurveEditor(tone: tone, foundation: foundation, live: live, isDimmed: isDimmed, selected: $selected, onChange: onChange)
                 .frame(height: height).padding(.top, Look.near)
             if let band = tone.bands.first(where: { $0.id == selected }) {
-                BandControls(tone: tone, band: band, selected: $selected, onChange: onChange).padding(.horizontal, Look.inset).padding(.top, 24)
+                BandControls(tone: tone, band: band, selected: $selected, onChange: onChange).padding(.horizontal, Look.inset).padding(.top, Look.apart)
             }
         }
         .animation(.easeOut(duration: 0.2), value: selected)
@@ -423,15 +421,17 @@ struct ToneEditor: View {
     private func title(_ naming: Binding<Bool>) -> some View {
         VStack(alignment: .leading, spacing: Look.tight) {
             menu
-            HStack(spacing: 20) {
+            HStack(spacing: Look.apart) {
                 CompareButton()
                 Button("Save") { naming.wrappedValue = true }.buttonStyle(Word()).accessibilityLabel("Save as preset")
+                Spacer(minLength: 0)
+                AddBandButton(tone: tone, selected: $selected, onChange: onChange)
             }
         }
     }
 
     private var menu: some View {
-        PresetMenu(tone: tone, size: naming == nil ? 15 : 24, onImport: onImport) { next in
+        PresetMenu(tone: tone, isMain: naming != nil, onImport: onImport) { next in
             selected = nil
             // The curve swings over to the new sound.
             withAnimation(reduceMotion ? nil : .spring(duration: 0.45, bounce: 0.3)) { onChange(next) }
@@ -450,12 +450,18 @@ private struct PresetName: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: Look.tight) {
-            TextField("Preset name", text: $name).font(.otho(24, bold: true)).ruled(.ink).onSubmit(commit)
-                .focused($isFocused).task { name = tone.name; isFocused = true }
-            HStack(spacing: 20) {
+            // The name's own line holds the height, so the panel stays put while it is typed.
+            Text(" ").font(.otho(.display, bold: true)).frame(maxWidth: .infinity)
+                .overlay {
+                    TextField("Preset name", text: $name).textFieldStyle(.plain).font(.otho(.display, bold: true)).onSubmit(commit)
+                        .focused($isFocused).task { name = tone.name; isFocused = true }
+                }
+                .overlay(alignment: .bottom) { Color.ink.frame(height: 1) }
+            HStack(spacing: Look.apart) {
                 Button("Save", action: commit).buttonStyle(Word(chosen: true)).disabled(isBlank)
-                Button("Cancel") { isOpen = false }.buttonStyle(Word())
+                Button("Cancel") { isOpen = false }.buttonStyle(Word(quiet: true))
             }
+            .frame(height: 28)
         }
     }
 
@@ -469,12 +475,13 @@ private struct PresetName: View {
 struct PresetMenu: View {
     @EnvironmentObject var store: Store
     let tone: Preset
-    let size: CGFloat
+    /// The panel's own sound, whose name may take a second line, or an app's.
+    let isMain: Bool
     var onImport: (() -> Void)?
     let onPick: (Preset) -> Void
 
     var body: some View {
-        ChoiceMenu(title: store.displayName(tone), font: .otho(size, bold: true)) {
+        ChoiceMenu(title: store.displayName(tone), font: .otho(isMain ? .display : .lead, bold: true), lines: isMain ? 2 : 1) {
             Section("Built-in") { ForEach(Preset.builtIn) { p in Button(p.name) { onPick(p) } } }
             if !store.settings.presets.isEmpty {
                 Section("Saved") { ForEach(store.settings.presets) { p in Button(p.name) { onPick(p) } } }

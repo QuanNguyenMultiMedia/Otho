@@ -16,24 +16,24 @@ struct OutputSection: View {
             ForEach(store.outputs) { device in
                 let isCurrent = device.id == store.output
                 Button { store.select(device) } label: {
-                    Text(device.name).frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 5)
+                    Text(device.name).frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, Look.tight)
                 }
                 .buttonStyle(Word(chosen: isCurrent))
                 .accessibilityAddTraits(isCurrent ? .isSelected : [])
             }
-            HStack(spacing: 10) {
-                Text("Balance").font(.otho(12)).padding(.trailing, 12)
-                Text("L").font(.otho(11)).foregroundStyle(Color.soft)
+            HStack(spacing: Look.near) {
+                Text("Balance").padding(.trailing, Look.near)
+                Text("L").font(.otho(.small)).foregroundStyle(Color.soft)
                 Fader(name: "Balance", value: $store.profile.stage.balance, travel: .balance)
-                Text("R").font(.otho(11)).foregroundStyle(Color.soft)
+                Text("R").font(.otho(.small)).foregroundStyle(Color.soft)
             }
-            .padding(.top, 16)
-            HStack(spacing: 32) {
+            .padding(.top, Look.apart)
+            HStack(spacing: Look.far) {
                 Toggle("Crossfeed", isOn: $store.profile.stage.crossfeed).help("Blends the channels like speakers in a room. For headphones.")
                 Toggle("Mono", isOn: $store.profile.stage.mono)
             }
             .toggleStyle(DotSwitch())
-            .padding(.top, 12)
+            .padding(.top, Look.near)
         }
     }
 }

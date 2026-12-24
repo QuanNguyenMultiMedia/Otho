@@ -8,9 +8,11 @@ extension Color {
     static let signal = pair(light: 0xE8272B, dark: 0xF53B3D)
     static let ground = pair(light: 0xFFFFFF, dark: 0x0E0E0E)
     static let ink = pair(light: 0x111111, dark: 0xFFFFFF)
-    static let soft = pair(light: 0x6B6B6B, dark: 0x9E9E9E)
-    /// Tracks, and shapes that are out of the sound.
+    static let soft = pair(light: 0x737373, dark: 0x8C8C8C)
+    /// Shapes that are out of the sound.
     static let off = pair(light: 0xCCCCCC, dark: 0x4D4D4D)
+    /// Tracks: there to be found, not seen.
+    static let faint = pair(light: 0xE3E3E3, dark: 0x2E2E2E)
     static let alarm = pair(light: 0xB3200F, dark: 0xFF7A66)
 
     private static func pair(light: UInt32, dark: UInt32) -> Color {
@@ -22,26 +24,43 @@ extension Color {
 }
 
 extension Font {
-    static func otho(_ size: CGFloat, bold: Bool = false) -> Font { .custom(bold ? "HiraginoSans-W6" : "HiraginoSans-W3", fixedSize: size) }
+    /// The only sizes there are, each far enough from the next to be told apart at a glance.
+    enum Step: CGFloat {
+        /// What a thing is called, or measured in.
+        case small = 11
+        /// What can be read or pressed.
+        case body = 13
+        /// What is being worked on in an open section.
+        case lead = 20
+        /// The two things the panel is about: the sound's name and the volume.
+        case display = 36
+        /// The two sides of the listening test.
+        case letter = 144
+    }
+
+    static func otho(_ step: Step, bold: Bool = false) -> Font { .custom(bold ? "HiraginoSans-W6" : "HiraginoSans-W3", fixedSize: step.rawValue) }
 }
 
-/// The panel's one rhythm: `tight` inside a thing, `near` between things that belong together, `apart` between groups.
+/// The panel's one rhythm, each step about twice the last: `tight` inside a thing, `near` between things of a kind,
+/// `apart` between a thing and what belongs to it, `far` between groups.
 enum Look {
-    static let width: CGFloat = 400
+    static let width: CGFloat = 440
     static let radius: CGFloat = 16
-    static let inset: CGFloat = 24
+    static let inset: CGFloat = 32
     static let tight: CGFloat = 8
-    static let near: CGFloat = 12
+    static let near: CGFloat = 16
     static let apart: CGFloat = 32
+    static let far: CGFloat = 56
 }
 
-/// A word that acts when clicked. Red while it is the choice.
+/// A word that acts when clicked. Red while it is the choice, soft when it only leads away.
 struct Word: ButtonStyle {
     var chosen = false
+    var quiet = false
 
     func makeBody(configuration: Configuration) -> some View {
         Press().makeBody(configuration: configuration)
-            .font(.otho(13, bold: chosen)).lineLimit(1).foregroundStyle(chosen ? Color.signal : Color.ink)
+            .font(.otho(.body, bold: chosen)).lineLimit(1).foregroundStyle(chosen ? Color.signal : quiet ? .soft : .ink)
     }
 }
 
@@ -69,9 +88,9 @@ struct DotSwitch: ToggleStyle {
         let isOn = configuration.isOn
         Button { configuration.isOn.toggle() } label: {
             HStack(spacing: 0) {
-                configuration.label.font(.otho(13)).foregroundStyle(Color.ink).lineLimit(1)
+                configuration.label.font(.otho(.body)).foregroundStyle(Color.ink).lineLimit(1)
                 Spacer(minLength: Look.tight)
-                Rectangle().fill(isOn ? Color.ink : Color.off).frame(width: 28, height: 2)
+                Rectangle().fill(isOn ? Color.ink : Color.faint).frame(width: 28, height: 2)
                     .overlay(alignment: isOn ? .trailing : .leading) {
                         Circle().fill(isOn ? Color.ink : Color.ground).overlay(Circle().strokeBorder(isOn ? Color.ink : Color.soft, lineWidth: 2)).frame(width: 14, height: 14)
                     }
@@ -141,9 +160,9 @@ struct Fader: View {
             let x = dot / 2 + run * travel.fraction(value), rest = dot / 2 + run * travel.fraction(travel.rest)
             let from = travel.range.lowerBound < 0 ? rest : 0
             ZStack {
-                Rectangle().fill(Color.off).frame(height: 2).position(x: geo.size.width / 2, y: mid)
+                Rectangle().fill(Color.faint).frame(height: 2).position(x: geo.size.width / 2, y: mid)
                 Rectangle().fill(Color.ink).frame(width: abs(x - from), height: 2).position(x: (x + from) / 2, y: mid)
-                if abs(x - rest) > dot / 2 + 2 { Rectangle().fill(Color.soft).frame(width: 1.5, height: 8).position(x: rest, y: mid) }
+                if abs(x - rest) > dot / 2 + 2 { Rectangle().fill(Color.off).frame(width: 1.5, height: 8).position(x: rest, y: mid) }
                 Circle().fill(Color.ink).frame(width: dot, height: dot).position(x: x, y: mid)
             }
             .contentShape(Rectangle())
@@ -163,13 +182,14 @@ struct Fader: View {
 /// A menu that shows as its current choice, with a small chevron.
 struct ChoiceMenu<Items: View>: View {
     let title: String
-    var font = Font.otho(13)
+    var font = Font.otho(.body)
+    var lines = 1
     @ViewBuilder let items: Items
 
     var body: some View {
         Menu { items } label: {
             HStack(spacing: 6) {
-                Text(title).font(font).lineLimit(1)
+                Text(title).font(font).lineLimit(lines).minimumScaleFactor(lines > 1 ? 0.7 : 1).multilineTextAlignment(.leading)
                 Image(systemName: "chevron.down").font(.system(size: 9, weight: .semibold)).foregroundStyle(Color.soft).accessibilityHidden(true)
             }
             .contentShape(Rectangle())
