@@ -60,7 +60,10 @@ struct AppRow: View {
             }
             if isOpen {
                 ToneEditor(tone: tone, selected: $selected) { p in store.setApp(app.key) { $0.tone = p } }
-                PresetMenu(tone: tone) { p in store.setApp(app.key) { $0.tone = p }; selected = nil }
+                HStack(spacing: 8) {
+                    PresetMenu(tone: tone) { p in store.setApp(app.key) { $0.tone = p }; selected = nil }
+                    AddBandButton(tone: tone, selected: $selected) { p in store.setApp(app.key) { $0.tone = p } }
+                }
                     .controlSize(.small).padding(.bottom, 8)
             }
         }

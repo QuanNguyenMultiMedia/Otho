@@ -10,8 +10,21 @@ public struct SavedState: Codable, Equatable, Sendable {
     /// By bundle ID; apps at their defaults are left out.
     public var apps: [String: AppSettings] = [:]
     public var presets: [Preset] = []
+    public var shortcuts: [ShortcutAction: Shortcut] = [:]
 
     public init() {}
+
+    /// Fields missing from an older version take their defaults.
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        enabled = try c.decodeIfPresent(Bool.self, forKey: .enabled) ?? true
+        levels = try c.decodeIfPresent(Bool.self, forKey: .levels) ?? false
+        ducks = try c.decodeIfPresent(Bool.self, forKey: .ducks) ?? false
+        outputs = try c.decodeIfPresent([String: OutputProfile].self, forKey: .outputs) ?? [:]
+        apps = try c.decodeIfPresent([String: AppSettings].self, forKey: .apps) ?? [:]
+        presets = try c.decodeIfPresent([Preset].self, forKey: .presets) ?? []
+        shortcuts = try c.decodeIfPresent([ShortcutAction: Shortcut].self, forKey: .shortcuts) ?? [:]
+    }
 
     private static let key = "settings"
 

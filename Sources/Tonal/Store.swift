@@ -22,16 +22,26 @@ struct AudioApp: Identifiable, Equatable {
 
 /// The one part of the panel that is open.
 enum Expansion: Equatable {
+    case output
+    case shortcuts
     case headphones
     case app(String)
 }
 
 @MainActor
 final class Store: ObservableObject {
-    @Published var settings: SavedState { didSet { if settings != oldValue { unsaved = true; push() } } }
+    @Published var settings: SavedState { didSet { if settings != oldValue { unsaved = true; push() }
+        if settings.shortcuts != oldValue.shortcuts { registerShortcuts() } } }
     /// The output Tonal is set up for; its profile is what the panel edits.
     @Published private(set) var output = AudioObjectID(kAudioObjectUnknown)
     @Published private(set) var outputUID = ""
+    @Published private(set) var outputs: [OutputDevice] = []
+    /// A newer release on GitHub.
+    @Published private(set) var update: String?
+    /// Shortcuts another app already holds.
+    @Published private(set) var takenShortcuts: [ShortcutAction] = []
+    var recordingShortcut = false { didSet { if recordingShortcut != oldValue { registerShortcuts() } } }
+    private let hotkeys = Hotkeys()
     @Published private(set) var outputName = ""
     @Published var listening = Listening.normal { didSet { if listening != oldValue { push() } } }
     @Published var expanded: Expansion?
@@ -65,9 +75,30 @@ final class Store: ObservableObject {
         unsaved = true  // settles settings migrated from 1.0 on the output they were migrated to
         if isLive { Watchdog.spawn() }
         refreshApps()
+        refreshOutputs()
         followOutput()
         CA.listen(AudioObjectID(kAudioObjectSystemObject), kAudioHardwarePropertyDefaultOutputDevice) { [weak self] in
             Task { @MainActor in self?.followOutput() }
+        }
+        // Taps and aggregates don't reliably survive sleep or a coreaudiod restart: they can keep running and carry
+        // silence. Both get a fresh route.
+        NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { [weak self] _ in
+            Task { @MainActor in self?.recover("woke from sleep") }
+        }
+        CA.listen(AudioObjectID(kAudioObjectSystemObject), kAudioHardwarePropertyServiceRestarted) { [weak self] in
+            Task { @MainActor in self?.recover("coreaudiod restarted") }
+        }
+        hotkeys.onKey = { [weak self] in self?.perform($0, pressed: $1) }
+        registerShortcuts()
+        if isLive {
+            Task { [weak self] in
+                while !Task.isCancelled {
+                    let found = await UpdateCheck.newerVersion()
+                    guard let self else { return }
+                    if let found { update = found }
+                    try? await Task.sleep(for: .seconds(24 * 3600))
+                }
+            }
         }
         timer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
             Task { @MainActor in self?.tick() }
@@ -76,7 +107,9 @@ final class Store: ObservableObject {
 
     #if DEBUG
     /// A store with fixed content for `--snapshot`.
-    init(fixture: SavedState, outputUID: String, outputName: String, apps: [AudioApp]) {
+    init(fixture: SavedState, outputUID: String, outputName: String, apps: [AudioApp], outputs: [OutputDevice] = []) {
+        self.outputs = outputs
+        output = outputs.first?.id ?? 0
         isLive = false
         settings = fixture
         self.outputUID = outputUID
@@ -91,6 +124,20 @@ final class Store: ObservableObject {
     var profile: OutputProfile {
         get { settings.outputs[outputUID] ?? OutputProfile() }
         set { settings.outputs[outputUID] = newValue }
+    }
+
+    /// Switches the Mac's output; `followOutput` then takes up its sound.
+    func select(_ device: OutputDevice) {
+        guard CA.setDefaultOutput(device.id) else { error = "Could not switch to \(device.name)"; return }
+        followOutput()
+    }
+
+    private func recover(_ reason: String) {
+        Log.info("\(reason); rebuilding the route")
+        routeFailures = 0
+        retryAt = .distantPast
+        followOutput()
+        rebuild()
     }
 
     /// Takes up the default output and the sound saved for it.
@@ -110,7 +157,7 @@ final class Store: ObservableObject {
     private var masterSettings: MasterSettings {
         let p = profile
         let sound = Sound.output(p, enabled: settings.enabled, listening: listening)
-        return MasterSettings(bands: sound.bands, preamp: sound.preamp, volume: Float(p.volume),
+        return MasterSettings(bands: sound.bands, preamp: sound.preamp, volume: Float(p.volume), stage: p.stage,
                               levels: settings.levels, ducks: settings.ducks)
     }
 
@@ -141,16 +188,58 @@ final class Store: ObservableObject {
         profile.tone = p
     }
 
-    func importCorrection() {
+    private func readPreset() -> Preset? {
         let panel = NSOpenPanel()
         panel.allowedContentTypes = [.plainText]
-        panel.message = "Choose an AutoEQ ParametricEQ.txt file"
+        panel.message = "Choose an AutoEQ ParametricEQ.txt or Equalizer APO file"
         NSApp.activate(ignoringOtherApps: true)
         guard panel.runModal() == .OK, let url = panel.url,
-              let text = try? String(contentsOf: url, encoding: .utf8) else { return }
+              let text = try? String(contentsOf: url, encoding: .utf8) else { return nil }
         let name = url.deletingPathExtension().lastPathComponent.replacingOccurrences(of: " ParametricEQ", with: "")
-        guard let p = Preset.parseAutoEQ(text, name: name) else { error = "No filters found in \(url.lastPathComponent)"; return }
-        setCorrection(p)
+        guard let p = Preset.parseAutoEQ(text, name: name) else { error = "No filters found in \(url.lastPathComponent)"; return nil }
+        return p
+    }
+
+    func importCorrection() {
+        if let p = readPreset() { setCorrection(p) }
+    }
+
+    func importPreset() {
+        guard let p = readPreset() else { return }
+        profile.tone = p
+        savePreset(as: p.name)
+    }
+
+    func exportPreset(_ p: Preset) {
+        let panel = NSSavePanel()
+        panel.allowedContentTypes = [.plainText]
+        panel.nameFieldStringValue = "\(p.name) ParametricEQ.txt"
+        NSApp.activate(ignoringOtherApps: true)
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        do { try p.parametricText.write(to: url, atomically: true, encoding: .utf8) } catch { self.error = error.localizedDescription }
+    }
+
+    // MARK: Shortcuts
+
+    private func registerShortcuts() {
+        guard isLive else { return }
+        takenShortcuts = hotkeys.register(recordingShortcut ? [:] : settings.shortcuts)
+    }
+
+    private func perform(_ action: ShortcutAction, pressed: Bool) {
+        Log.info("shortcut \(action.rawValue) \(pressed ? "down" : "up")")
+        switch action {
+        case .toggle: if pressed { settings.enabled.toggle() }
+        case .nextPreset:
+            guard pressed else { return }
+            let all = Preset.builtIn + settings.presets
+            let i = all.lastIndex { $0.name == profile.tone.name } ?? -1
+            profile.tone = all[(i + 1) % all.count]
+        case .original:
+            // The listening test has its own comparison.
+            if pressed, listening == .normal, settings.enabled { listening = .original }
+            if !pressed, listening == .original { listening = .normal }
+        }
     }
 
     func setCorrection(_ p: Preset?) {
@@ -260,6 +349,7 @@ final class Store: ObservableObject {
     private func tick() {
         refreshApps()
         guard isLive else { return }
+        refreshOutputs()
         save()
         followOutput()  // in case the change notification was missed
         guard !rebuilding else { return }
@@ -348,6 +438,11 @@ final class Store: ObservableObject {
             error = "Audio stopped after repeated glitches. Restart to resume."
             Log.error("FAULT: \(nans) non-finite samples, \(recentFaults.count) glitches in a minute; output latched silent until restart")
         }
+    }
+
+    private func refreshOutputs() {
+        let found = CA.outputDevices.map { OutputDevice(id: $0, name: CA.getString($0, kAudioObjectPropertyName) ?? "Output") }
+        if found != outputs { outputs = found }
     }
 
     private func refreshApps() {

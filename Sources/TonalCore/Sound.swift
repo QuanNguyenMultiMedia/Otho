@@ -8,12 +8,23 @@ public struct OutputProfile: Codable, Hashable, Sendable {
     /// Result of the listening test on this output.
     public var personal: [Band]?
     public var volume: Double
+    public var stage = StageSettings()
 
     public init(tone: Preset = .flat, correction: Preset? = nil, personal: [Band]? = nil, volume: Double = 1) {
         self.tone = tone
         self.correction = correction
         self.personal = personal
         self.volume = volume
+    }
+
+    /// Profiles saved before 1.2 have no stage.
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        tone = try c.decode(Preset.self, forKey: .tone)
+        correction = try c.decodeIfPresent(Preset.self, forKey: .correction)
+        personal = try c.decodeIfPresent([Band].self, forKey: .personal)
+        volume = try c.decode(Double.self, forKey: .volume)
+        stage = try c.decodeIfPresent(StageSettings.self, forKey: .stage) ?? StageSettings()
     }
 
     /// Everything under the tone curve.

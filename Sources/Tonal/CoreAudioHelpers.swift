@@ -40,6 +40,22 @@ enum CA {
         CA.get(AudioObjectID(kAudioObjectSystemObject), kAudioHardwarePropertyDefaultOutputDevice, default: AudioObjectID(0))
     }
 
+    /// Makes `device` the system's output, as Sound settings would.
+    static func setDefaultOutput(_ device: AudioObjectID) -> Bool {
+        var addr = address(kAudioHardwarePropertyDefaultOutputDevice)
+        var device = device
+        return AudioObjectSetPropertyData(AudioObjectID(kAudioObjectSystemObject), &addr, 0, nil, UInt32(MemoryLayout<AudioObjectID>.size), &device) == noErr
+    }
+
+    /// Devices the system can use as its output. Tonal's own private aggregate can't be the default, but is listed to us.
+    static var outputDevices: [AudioObjectID] {
+        getArray(AudioObjectID(kAudioObjectSystemObject), kAudioHardwarePropertyDevices).filter {
+            get($0, kAudioDevicePropertyDeviceCanBeDefaultDevice, scope: kAudioObjectPropertyScopeOutput, default: UInt32(0)) != 0
+                && get($0, kAudioDevicePropertyIsHidden, default: UInt32(0)) == 0
+                && getString($0, kAudioDevicePropertyDeviceUID)?.hasPrefix("tonal.aggregate.") == false
+        }
+    }
+
     static func processObject(for pid: pid_t) -> AudioObjectID? {
         var addr = address(kAudioHardwarePropertyTranslatePIDToProcessObject)
         var pid = pid

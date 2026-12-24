@@ -3,13 +3,16 @@ import TonalCore
 
 struct PanelView: View {
     @EnvironmentObject var store: Store
-    @State private var selected: UUID?
+    @State var selected: UUID?
     @State private var naming = false
     @State private var newName = ""
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             header
+            if store.expanded == .output {
+                OutputSection().padding(.top, 12).transition(.scale(scale: 0.96, anchor: .topLeading).combined(with: .opacity))
+            }
             if let error = store.error {
                 HStack(alignment: .firstTextBaseline) {
                     Text(error).font(.callout).foregroundStyle(.red).fixedSize(horizontal: false, vertical: true)
@@ -26,10 +29,14 @@ struct PanelView: View {
             AppsList()
             Divider().padding(.top, 24).padding(.bottom, 12)
             footer
+            if store.expanded == .shortcuts {
+                ShortcutsSection().padding(.top, 12).transition(.scale(scale: 0.96, anchor: .top).combined(with: .opacity))
+            }
         }
         .padding(16)
         .frame(width: 380)
         .animation(.easeOut(duration: 0.2), value: naming)
+        .animation(.easeOut(duration: 0.2), value: store.expanded)
         .onChange(of: store.outputUID) { selected = nil; naming = false }
         // Closing the panel mid-comparison must not leave the sound changed.
         .onDisappear { store.listening = .normal }
@@ -39,7 +46,15 @@ struct PanelView: View {
         HStack(spacing: 8) {
             VStack(alignment: .leading, spacing: 2) {
                 Text("Tonal").font(.headline)
-                Text(store.outputName).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                Button { store.expanded = store.expanded == .output ? nil : .output } label: {
+                    HStack(spacing: 4) {
+                        Text(store.outputName).lineLimit(1)
+                        Image(systemName: store.expanded == .output ? "chevron.up" : "chevron.down").imageScale(.small)
+                    }
+                    .font(.caption).foregroundStyle(.secondary).contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Output: \(store.outputName)")
             }
             Spacer()
             Image(systemName: "speaker.wave.2").foregroundStyle(.secondary)
@@ -86,16 +101,9 @@ struct PanelView: View {
                 Button("Save", action: commitName).disabled(newName.isEmpty)
                 Button("Cancel") { naming = false }
             } else {
-                PresetMenu(tone: store.profile.tone) { store.profile.tone = $0; selected = nil }.frame(maxWidth: .infinity)
+                PresetMenu(tone: store.profile.tone, onImport: { selected = nil; store.importPreset() }) { store.profile.tone = $0; selected = nil }.frame(maxWidth: .infinity)
                 Button("Save as…") { newName = store.profile.tone.name; naming = true }
-                if store.profile.tone.bands.count < Preset.maxBands {
-                    Button {
-                        let band = Band(kind: .peak, frequency: 1000, gain: 0, q: 1)
-                        store.profile.tone.bands.append(band)
-                        selected = band.id
-                    } label: { Image(systemName: "plus") }
-                        .help("Add band")
-                }
+                AddBandButton(tone: store.profile.tone, selected: $selected) { store.profile.tone = $0 }
             }
         }
         .controlSize(.small)
@@ -111,6 +119,8 @@ struct PanelView: View {
         HStack {
             Toggle("Open at login", isOn: $store.launchAtLogin).toggleStyle(.checkbox)
             Spacer()
+            if let update = store.update { Link("Get \(update)", destination: UpdateCheck.page).font(.callout) }
+            Button(store.expanded == .shortcuts ? "Done" : "Shortcuts") { store.expanded = store.expanded == .shortcuts ? nil : .shortcuts }
             Button("Quit") { NSApp.terminate(nil) }
         }
         .controlSize(.small)

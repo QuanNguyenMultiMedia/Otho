@@ -56,6 +56,66 @@ final class CoreTests: XCTestCase {
         XCTAssertEqual(Curve.preamp([Band(kind: .peak, frequency: 1000, gain: -6, q: 1)]), 0, accuracy: 0.01)
     }
 
+    func testEveryFilterRendersItsCurvePerEar() {
+        for kind in FilterKind.allCases {
+            let band = Band(kind: kind, frequency: 1000, gain: -8, q: 0.9, channel: .left)
+            let dsp = DSP(sampleRate: rate, strips: 1)
+            dsp.set(MasterSettings(bands: [band])); dsp.prepare()
+            let x = sine(1700, 0.4, seconds: 1), out = render(dsp, [x])
+            let l = stride(from: 48000, to: 96000, by: 2).map { out[$0] }, r = stride(from: 48001, to: 96000, by: 2).map { out[$0] }
+            XCTAssertEqual(db(l[...]) - db(x[...]), Curve.response([band], at: 1700), accuracy: 0.1, "\(kind)")
+            XCTAssertEqual(db(r[...]), db(x[...]), accuracy: 0.02, "\(kind)")
+        }
+    }
+
+    func testDraggingPutsTheCurveUnderThePointer() {
+        for kind in FilterKind.allCases where kind != .notch {
+            for channel in Channel.allCases {
+                var bands = Preset.builtIn[4].bands
+                bands.append(Band(kind: .peak, frequency: 700, gain: 4, q: 1, channel: .right))
+                bands.append(Band(kind: kind, frequency: 900, gain: 0, q: 0.7, channel: channel))
+                let i = bands.count - 1
+                bands[i] = Curve.fit(band: i, in: bands, to: 3)
+                XCTAssertEqual(Curve.level(band: i, in: bands), 3, accuracy: 0.01, "\(kind) \(channel)")
+            }
+        }
+    }
+
+    func testBalanceMonoAndCrossfeed() {
+        func levels(_ change: (inout StageSettings) -> Void, f: Double = 200) -> (Double, Double) {
+            var stage = StageSettings(); change(&stage)
+            let dsp = DSP(sampleRate: rate, strips: 1)
+            dsp.set(MasterSettings(stage: stage)); dsp.prepare()
+            var x = sine(f, 0.4, seconds: 1)
+            for i in stride(from: 1, to: x.count, by: 2) { x[i] = 0 }  // left only
+            let out = render(dsp, [x])
+            let l = stride(from: 48000, to: 96000, by: 2).map { out[$0] }, r = stride(from: 48001, to: 96000, by: 2).map { out[$0] }
+            return (db(l[...]), db(r[...]))
+        }
+        let plain = levels { _ in }
+        XCTAssertLessThan(plain.1, -100)
+        XCTAssertLessThan(levels { $0.balance = 1 }.0, -100)
+        let mono = levels { $0.mono = true }
+        XCTAssertEqual(mono.0, mono.1, accuracy: 0.01)
+        // The far ear hears lows, and much less of the highs.
+        let low = levels({ $0.crossfeed = true }), high = levels({ $0.crossfeed = true }, f: 6000)
+        XCTAssertEqual(low.0 - low.1, 5, accuracy: 3)
+        XCTAssertGreaterThan(high.0 - high.1, 15)
+    }
+
+    func testParametricTextRoundTrips() {
+        let p = Preset(name: "X", bands: [Band(kind: .lowCut, frequency: 30, gain: 0, q: 0.7), Band(kind: .peak, frequency: 900, gain: -3.5, q: 1.4),
+                                          Band(kind: .highShelf, frequency: 9000, gain: 2, q: 0.7, channel: .left), Band(kind: .notch, frequency: 60, gain: 0, q: 8, channel: .right)])
+        XCTAssertTrue(Preset.parseAutoEQ(p.parametricText, name: "X")!.sameSound(as: p), p.parametricText)
+    }
+
+    func testVersions() {
+        XCTAssertTrue(Version.isNewer("v1.10", than: "1.9"))
+        XCTAssertTrue(Version.isNewer("v1.2.1", than: "1.2"))
+        XCTAssertFalse(Version.isNewer("v1.2", than: "1.2.0"))
+        XCTAssertFalse(Version.isNewer("nightly", than: "1.2"))
+    }
+
     func testRenderedGainMatchesTheCurve() {
         let dsp = DSP(sampleRate: rate, strips: 1)
         let bands = [Band(kind: .peak, frequency: 1000, gain: -9, q: 1)]
@@ -224,6 +284,12 @@ final class CoreTests: XCTestCase {
         XCTAssertEqual(s.outputs["DAC"]?.tone.bands.first?.gain, 5)
         s.save(to: d)
         XCTAssertEqual(SavedState.load(from: d, currentOutput: "Other"), s)
+        // As written by 1.1: no channel, stage or shortcuts.
+        let v11 = #"{"enabled":true,"levels":true,"ducks":false,"apps":{},"presets":[],"outputs":{"DAC":{"volume":0.7,"tone":{"name":"X","bands":[{"id":"6F0E5A0C-6C5B-4B8E-9C53-0D2A7C1D2E3F","kind":"PK","frequency":100,"gain":5,"q":1}]}}}}"#
+        d.set(Data(v11.utf8), forKey: "settings")
+        let old11 = SavedState.load(from: d, currentOutput: "Other")
+        XCTAssertTrue(old11.levels)
+        XCTAssertEqual(old11.outputs["DAC"]?.tone.bands.first?.channel, .both)
     }
 
     func testSpectrumPutsATonePeakInTheRightPlace() {
@@ -240,7 +306,7 @@ final class CoreTests: XCTestCase {
         let dsp = DSP(sampleRate: rate, strips: 16)
         let bands = Preset.builtIn[1].bands
         for i in 0..<16 { dsp.set(StripSettings(bands: bands), strip: i) }
-        dsp.set(MasterSettings(bands: bands + bands + bands, preamp: -20, levels: true, ducks: true)); dsp.prepare()
+        dsp.set(MasterSettings(bands: (0..<96).map { bands[$0 % 10] }, preamp: -80, levels: true, ducks: true)); dsp.prepare()
         let x = sine(440, 0.1, seconds: 2)
         let began = Date()
         _ = render(dsp, Array(repeating: x, count: 16))

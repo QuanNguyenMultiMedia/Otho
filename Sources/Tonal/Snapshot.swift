@@ -17,7 +17,7 @@ enum Snapshot {
             for dark in [true, false] {
                 let store = makeStore()
                 prepare(store)
-                let host = NSHostingView(rootView: PanelView().environmentObject(store).environment(\.controlActiveState, .key))
+                let host = NSHostingView(rootView: PanelView(selected: name == "bands" ? store.profile.tone.bands.last?.id : nil).environmentObject(store).environment(\.controlActiveState, .key))
                 host.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
                 let window = NSWindow(contentRect: .init(origin: .init(x: -5000, y: -5000), size: host.fittingSize),
                                       styleMask: .borderless, backing: .buffered, defer: false)
@@ -44,6 +44,14 @@ enum Snapshot {
 
     private static let states: [(String, (Store) -> Void)] = [
         ("panel", { _ in }),
+        ("output", { $0.expanded = .output; $0.profile.stage.crossfeed = true }),
+        ("shortcuts", { $0.settings.shortcuts[.toggle] = Shortcut(keyCode: 14, modifiers: 0, label: "⌃⌥E"); $0.expanded = .shortcuts }),
+        ("bands", { s in
+            s.profile.tone.name = "Desk"
+            s.profile.tone.bands = [Band(kind: .lowCut, frequency: 32, gain: 0, q: 0.7), Band(kind: .notch, frequency: 60, gain: 0, q: 6)]
+                + (0..<12).map { Band(kind: .peak, frequency: 90 * pow(1.5, Double($0)), gain: [2, -1.5, 1, -3][$0 % 4], q: 1.6) }
+                + [Band(kind: .highShelf, frequency: 9000, gain: 3, q: 0.7, channel: .left), Band(kind: .peak, frequency: 2600, gain: -6, q: 1.2, channel: .right)]
+        }),
         ("headphones", { $0.expanded = .headphones }),
         ("tasting", { $0.startTasting() }),
         ("app", { $0.expanded = .app("com.apple.Music") }),
@@ -70,7 +78,7 @@ enum Snapshot {
             app("com.apple.FaceTime", "FaceTime", "/System/Applications/FaceTime.app", call: true),
             app("com.apple.Music", "Music", "/System/Applications/Music.app"),
             app("com.apple.Safari", "Safari", "/Applications/Safari.app"),
-        ])
+        ], outputs: [OutputDevice(id: 1, name: "FiiO KA11"), OutputDevice(id: 2, name: "Mac mini Speakers"), OutputDevice(id: 3, name: "Studio Display")])
         store.catalog.use(HeadphoneCatalog(markdown: ["AKG K371", "Apple AirPods Max", "Beyerdynamic DT 770 Pro (80 Ohm)",
                                                       "FiiO FT3 (350 Ohm)", "FiiO FH3", "Moondrop Aria", "Sennheiser HD 600", "Sennheiser HD 650"]
             .map { "- [\($0)](./x/\($0))" }.joined(separator: "\n")))

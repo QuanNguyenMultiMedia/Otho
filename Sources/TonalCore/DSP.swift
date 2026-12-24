@@ -17,24 +17,26 @@ public struct MasterSettings: Sendable, Equatable {
     public var bands: [Band]
     public var preamp: Double
     public var volume: Float
+    public var stage: StageSettings
     /// Bring every strip to the same loudness.
     public var levels: Bool
     /// Turn the other strips down while a call is audible.
     public var ducks: Bool
-    public init(bands: [Band] = [], preamp: Double = 0, volume: Float = 1, levels: Bool = false, ducks: Bool = false) {
+    public init(bands: [Band] = [], preamp: Double = 0, volume: Float = 1, stage: StageSettings = .init(), levels: Bool = false, ducks: Bool = false) {
         self.bands = bands
         self.preamp = preamp
         self.volume = volume
+        self.stage = stage
         self.levels = levels
         self.ducks = ducks
     }
 }
 
-/// Renders one route: strips (EQ, loudness, volume, ducking) → mix → output EQ → limiter → fade.
+/// Renders one route: strips (EQ, loudness, volume, ducking) → mix → output EQ → stage → limiter → fade.
 /// The render path never allocates or blocks. Settings are plain aligned words or staged in `FilterBank`.
 public final class DSP: @unchecked Sendable {
     public static let maxFrames = 16384
-    public static let maxOutputBands = 30
+    public static let maxOutputBands = 3 * Preset.maxBands
     static let loudnessTarget = -16.0
     static let levelRange = -12.0...9.0
     static let callGate = -45.0
@@ -57,6 +59,7 @@ public final class DSP: @unchecked Sendable {
     private let strips: [Strip]
     private let eq: FilterBank
     private var limiter: Limiter
+    private var stage: Stage
     private let mixBuffer: UnsafeMutablePointer<Float>
     private let stripBuffer: UnsafeMutablePointer<Float>
     /// Interleaved stereo result of the last block.
@@ -91,6 +94,7 @@ public final class DSP: @unchecked Sendable {
         strips = (0..<max(count, 1)).map { _ in Strip(sampleRate: sampleRate) }
         eq = FilterBank(capacity: Self.maxOutputBands, sampleRate: sampleRate)
         limiter = Limiter(sampleRate: sampleRate)
+        stage = Stage(sampleRate: sampleRate)
         spectrum = SpectrumTap()
         mixBuffer = .allocate(capacity: Self.maxFrames * 2)
         stripBuffer = .allocate(capacity: Self.maxFrames * 2)
@@ -114,6 +118,7 @@ public final class DSP: @unchecked Sendable {
         eq.set(m.bands)
         preampGain = Float(pow(10, m.preamp / 20))
         volume = m.volume
+        stage.settings = m.stage
         levels = m.levels
         ducks = m.ducks
     }
@@ -144,6 +149,7 @@ public final class DSP: @unchecked Sendable {
             eq.snap()
             for s in strips { s.eq.snap(); s.loudness.reset(); s.smoothGain = 0; s.levelGain = 1 }
             limiter.reset()
+            stage.reset()
             level = 0; outGain = 0; duck = 1; duckHold = 0
             faulted = false
         }
@@ -206,6 +212,7 @@ public final class DSP: @unchecked Sendable {
             if sum != 0 || sum.isNaN { nanEvents += 1; faulted = true }
         }
         if faulted { x.update(repeating: 0, count: frames * 2); return }
+        stage.process(x, frames: frames)
         limitedSamples += limiter.process(x, frames: frames)
         for i in 0..<frames {
             level += (fadeTarget - level) * k
