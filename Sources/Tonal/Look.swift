@@ -2,26 +2,6 @@ import AppKit
 import SwiftUI
 
 // One red shape on an empty field, dots for what can be held, words for what can be pressed.
-// Red always means "in the sound": the curve, the head, the choice that is heard.
-
-extension Color {
-    static let signal = pair(light: 0xE8272B, dark: 0xF53B3D)
-    static let ground = pair(light: 0xFFFFFF, dark: 0x0E0E0E)
-    static let ink = pair(light: 0x111111, dark: 0xFFFFFF)
-    static let soft = pair(light: 0x737373, dark: 0x8C8C8C)
-    /// Shapes that are out of the sound.
-    static let off = pair(light: 0xCCCCCC, dark: 0x4D4D4D)
-    /// Tracks: there to be found, not seen.
-    static let faint = pair(light: 0xE3E3E3, dark: 0x2E2E2E)
-    static let alarm = pair(light: 0xB3200F, dark: 0xFF7A66)
-
-    private static func pair(light: UInt32, dark: UInt32) -> Color {
-        func color(_ hex: UInt32) -> NSColor {
-            NSColor(srgbRed: CGFloat(hex >> 16 & 255) / 255, green: CGFloat(hex >> 8 & 255) / 255, blue: CGFloat(hex & 255) / 255, alpha: 1)
-        }
-        return Color(nsColor: NSColor(name: nil) { $0.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? color(dark) : color(light) })
-    }
-}
 
 extension Font {
     /// The only sizes there are, each far enough from the next to be told apart at a glance.

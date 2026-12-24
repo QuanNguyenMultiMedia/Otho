@@ -29,20 +29,7 @@ struct CurveEditor: View {
 
     private var pointer: CGPoint? { NSApp.currentEvent?.cgEvent?.location }
 
-    private let minF = 20.0, maxF = 20000.0
-    private var range: Double {
-        if let drag { return drag.range }
-        let peak = (tone.bands + foundation).map { band in
-            [Channel.left, .right].map { ear in
-                max(abs(Curve.response(Curve.heard(notchless(tone.bands), in: ear), at: band.frequency)),
-                    abs(Curve.response(Curve.heard(notchless(foundation), in: ear), at: band.frequency)))
-            }.max() ?? 0
-        }.max() ?? 0
-        // Below a steep cut the curve has no floor; it runs off the bottom instead of flattening the rest.
-        return min(max(9, peak + 3), Preset.gainLimit + 3)
-    }
-
-    private func notchless(_ bands: [Band]) -> [Band] { bands.filter { $0.kind != .notch } }
+    private var range: Double { drag?.range ?? CurvePlot.range(tone: tone.bands, foundation: foundation) }
 
     /// The names of the frequencies stand under the curve.
     private let scaleHeight: CGFloat = 24
@@ -61,12 +48,11 @@ struct CurveEditor: View {
                     .frame(width: size.width, height: size.height)
                     .allowsHitTesting(false)
                 }
-                CurvePlot(curves: curves(size, range), hasFoundation: !foundation.isEmpty, isSplit: Curve.isSplit(tone.bands),
-                          isFoundationSplit: Curve.isSplit(foundation))
+                CurvePlot(tone: tone.bands, foundation: foundation, axis: axis(size.width), range: range, isHeard: !isDimmed, labels: .otho(.small))
                     .frame(width: size.width, height: size.height)
                 ForEach([100.0, 1000, 10000], id: \.self) { freq in
                     Text(freq < 1000 ? "\(Int(freq))" : "\(Int(freq / 1000))k").font(.otho(.small)).foregroundStyle(Color.soft)
-                        .position(x: x(freq, size.width), y: size.height + scaleHeight - 6).accessibilityHidden(true)
+                        .position(x: axis(size.width).x(freq), y: size.height + scaleHeight - 6).accessibilityHidden(true)
                 }
                 // By place, so the dots glide to where the next sound has them.
                 ForEach(Array(tone.bands.enumerated()), id: \.offset) { _, band in handle(band, size, range) }
@@ -74,25 +60,10 @@ struct CurveEditor: View {
         }
     }
 
-    /// Everything the plot draws, as one list of numbers it can move between two sounds.
-    private func curves(_ size: CGSize, _ range: Double) -> Samples {
-        let places = (0..<CurvePlot.count).map { place in
-            let along = (size.width * CGFloat(place) / CGFloat(CurvePlot.count - 1) - Look.inset) / (size.width - 2 * Look.inset)
-            // Past what can be heard as well, so the form runs off the panel in its own shape.
-            return min(minF * pow(maxF / minF, Double(along)), Curve.referenceRate * 0.49)
-        }
-        func levels(_ bands: [Band], _ ear: Channel) -> [Double] {
-            let filters = Curve.heard(bands, in: ear).map { Biquad($0, sampleRate: Curve.referenceRate) }
-            return places.map { place in filters.reduce(0) { $0 + $1.response(at: place, sampleRate: Curve.referenceRate) } }
-        }
-        return Samples(values: levels(tone.bands, .left) + levels(tone.bands, .right) + levels(foundation, .left) + levels(foundation, .right)
-            + [range, isDimmed ? 0 : 1])
-    }
-
     private func handle(_ band: Band, _ size: CGSize, _ range: Double) -> some View {
         let isSel = band.id == selected
         let level = tone.bands.firstIndex { $0.id == band.id }.map { Curve.level(band: $0, in: tone.bands) } ?? 0
-        let center = CGPoint(x: x(band.frequency, size.width), y: y(level, size.height, range))
+        let center = CGPoint(x: axis(size.width).x(band.frequency), y: y(level, size.height, range))
         return Circle()
             .fill(isSel ? Color.ground : Color.ink)
             .overlay(Circle().strokeBorder(Color.ink, lineWidth: 3))
@@ -109,7 +80,7 @@ struct CurveEditor: View {
                     guard let drag else { drag = Drag(range: range, handle: center, pointer: pointer); return }
                     let dx = pointer.x - drag.pointer.x, dy = pointer.y - drag.pointer.y
                     guard hypot(dx, dy) > 1 else { return }
-                    move(band.id, to: f(drag.handle.x + dx, size.width).rounded(), level: g(drag.handle.y + dy, size.height, drag.range))
+                    move(band.id, to: axis(size.width).frequency(drag.handle.x + dx).rounded(), level: g(drag.handle.y + dy, size.height, drag.range))
                 }
                 .onEnded { _ in drag = nil })
             .accessibilityElement()
@@ -128,9 +99,7 @@ struct CurveEditor: View {
         onChange(p)
     }
 
-    // What can be heard keeps to the panel's margins; the form runs on to its edges.
-    private func x(_ f: Double, _ w: CGFloat) -> CGFloat { Look.inset + (w - 2 * Look.inset) * log(f / minF) / log(maxF / minF) }
-    private func f(_ x: CGFloat, _ w: CGFloat) -> Double { min(max(minF * pow(maxF / minF, Double((x - Look.inset) / (w - 2 * Look.inset))), minF), maxF) }
+    private func axis(_ w: CGFloat) -> Axis { Axis(width: w, leading: Look.inset, trailing: Look.inset) }
     private func y(_ g: Double, _ h: CGFloat, _ range: Double) -> CGFloat { h / 2 - CGFloat(min(max(g / range, -1), 1)) * h / 2 }
     private func g(_ y: CGFloat, _ h: CGFloat, _ range: Double) -> Double { min(max(Double((h / 2 - y) / (h / 2)) * range, -range), range) }
 
@@ -152,93 +121,6 @@ struct CurveEditor: View {
         form.addLine(to: CGPoint(x: size.width, y: zero))
         form.closeSubpath()
         ctx.fill(form, with: .color(.ink.opacity(0.06)))
-    }
-}
-
-/// Numbers that can be animated together.
-struct Samples: VectorArithmetic {
-    var values: [Double] = []
-
-    static let zero = Samples()
-    static func + (a: Samples, b: Samples) -> Samples { merge(a, b, +) }
-    static func - (a: Samples, b: Samples) -> Samples { merge(a, b, -) }
-    mutating func scale(by factor: Double) { for i in values.indices { values[i] *= factor } }
-    var magnitudeSquared: Double { values.reduce(0) { $0 + $1 * $1 } }
-
-    private static func merge(_ a: Samples, _ b: Samples, _ join: (Double, Double) -> Double) -> Samples {
-        Samples(values: (0..<max(a.values.count, b.values.count)).map { i in
-            join(i < a.values.count ? a.values[i] : 0, i < b.values.count ? b.values[i] : 0)
-        })
-    }
-}
-
-/// The curve as a solid form standing on the untouched level. Lines and names that cross it change to the ground's colour.
-private struct CurvePlot: View, Animatable {
-    /// Points across each curve.
-    static let count = 201
-
-    /// Tone left and right, foundation left and right, then the scale and how far the sound is in.
-    var curves: Samples
-    let hasFoundation: Bool, isSplit: Bool, isFoundationSplit: Bool
-
-    nonisolated var animatableData: Samples {
-        get { curves }
-        set { curves = newValue }
-    }
-
-    var body: some View {
-        Canvas { ctx, size in
-            let n = Self.count, range = curves.values[4 * n], heard = min(max(curves.values[4 * n + 1], 0), 1), zero = size.height / 2
-            let y = { (db: Double) in zero - CGFloat(min(max(db / range, -1), 1)) * zero }
-            func points(_ curve: Int) -> [CGPoint] {
-                (0..<n).map { CGPoint(x: size.width * CGFloat($0) / CGFloat(n - 1), y: y(curves.values[curve * n + $0])) }
-            }
-            let left = points(0)
-            let form = Path { path in
-                path.move(to: CGPoint(x: 0, y: zero))
-                left.forEach { path.addLine(to: $0) }
-                path.addLine(to: CGPoint(x: size.width, y: zero))
-                path.closeSubpath()
-            }
-            let base = Path { $0.move(to: CGPoint(x: 0, y: zero)); $0.addLine(to: CGPoint(x: size.width, y: zero)) }
-            var on = ctx
-            on.clip(to: form)
-            ctx.fill(form, with: .color(Color.off.mix(with: .signal, by: heard)))
-            /// Once for the field and once, in the ground's colour, for the part on the form.
-            func both(_ color: Color, _ draw: (GraphicsContext, Color) -> Void) { draw(ctx, color); draw(on, .ground) }
-
-            for db in [6.0, -6] {
-                both(.soft) { ctx, color in
-                    ctx.draw(Text(db > 0 ? "+6" : "−6").font(.otho(.small)).foregroundColor(color), at: CGPoint(x: size.width - Look.inset / 2, y: y(db)))
-                }
-            }
-            if hasFoundation {
-                for curve in isFoundationSplit ? [2, 3] : [2] {
-                    let line = Path { $0.addLines(points(curve)) }
-                    both(.soft) { ctx, color in ctx.stroke(line, with: .color(color), style: StrokeStyle(lineWidth: 1, lineJoin: .round)) }
-                }
-            }
-            ctx.stroke(base, with: .color(.ink), lineWidth: 1)
-            // The right ear as a line over the left ear's form.
-            guard isSplit else { return }
-            let right = points(1)
-            ctx.stroke(Path { $0.addLines(right) }, with: .color(.ink), style: StrokeStyle(lineWidth: 2, lineJoin: .round))
-            drawEarNames(size, zero, left, right, both)
-        }
-    }
-
-    /// Names each ear's curve where the two are furthest apart.
-    private func drawEarNames(_ size: CGSize, _ zero: CGFloat, _ left: [CGPoint], _ right: [CGPoint], _ both: (Color, (GraphicsContext, Color) -> Void) -> Void) {
-        let inside = left.indices.filter { left[$0].x > Look.inset * 2 && left[$0].x < size.width - Look.inset * 3 }
-        guard let i = inside.max(by: { abs(left[$0].y - right[$0].y) < abs(left[$1].y - right[$1].y) }), abs(left[i].y - right[i].y) > 2 else { return }
-        for (name, mine, other, color) in [("L", left[i], right[i], Color.signal), ("R", right[i], left[i], .ink)] {
-            // Outside the pair, or inside when that would leave the plot.
-            let above = mine.y < other.y ? mine.y > 28 : mine.y > size.height - 28
-            both(color) { ctx, color in
-                ctx.draw(Text(name).font(.otho(.small, bold: true)).foregroundColor(color),
-                         at: CGPoint(x: mine.x + 14, y: mine.y + (above ? -6 : 6)), anchor: above ? .bottomLeading : .topLeading)
-            }
-        }
     }
 }
 
@@ -329,47 +211,6 @@ private struct TypedNumber: ParseableFormatStyle {
 
     var parseStrategy: Strategy { Strategy(grouped: grouped) }
     func format(_ value: Double) -> String { style.format(value) }
-}
-
-/// What some bands do to the sound, as a small line drawn by the engine that plays it.
-struct ResponseMark: View {
-    let bands: [Band]
-    let range: Double
-    let color: Color
-    let line: CGFloat
-    /// Where the untouched level runs, from the top.
-    var middle = 0.5
-    /// Steps to average on each side. Ten bands are too many bumps for a mark this small.
-    var blur = 0
-    /// Filled down to the foot, as a solid block with the curve for its top.
-    var isForm = false
-
-    var body: some View {
-        Canvas { ctx, size in
-            let steps = 60, half = (size.height - line) / 2
-            let filters = Curve.heard(bands, in: .left).map { Biquad($0, sampleRate: Curve.referenceRate) }
-            let levels = (0...steps).map { i in
-                filters.reduce(0) { $0 + $1.response(at: 20 * pow(1000, Double(i) / Double(steps)), sampleRate: Curve.referenceRate) }
-            }
-            let points = (0...steps).map { i in
-                let near = levels[max(i - blur, 0)...min(i + blur, steps)]
-                let t = Double(i) / Double(steps), db = near.reduce(0, +) / Double(near.count)
-                return CGPoint(x: line / 2 + (size.width - line) * t, y: min(max(size.height * middle - half * db / range, line / 2), size.height - line / 2))
-            }
-            guard isForm else {
-                ctx.stroke(Path { $0.addLines(points) }, with: .color(color), style: StrokeStyle(lineWidth: line, lineCap: .round, lineJoin: .round))
-                return
-            }
-            ctx.fill(Path { path in
-                path.move(to: CGPoint(x: 0, y: size.height))
-                path.addLine(to: CGPoint(x: 0, y: points[0].y))
-                points.forEach { path.addLine(to: $0) }
-                path.addLine(to: CGPoint(x: size.width, y: points[steps].y))
-                path.addLine(to: CGPoint(x: size.width, y: size.height))
-                path.closeSubpath()
-            }, with: .color(color))
-        }
-    }
 }
 
 struct AddBandButton: View {
