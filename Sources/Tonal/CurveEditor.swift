@@ -277,11 +277,12 @@ struct ToneEditor: View {
                     withAnimation(Motion.swing) { onChange(next.following(tone)) }
                     selected = nil
                 }
-                .padding(.horizontal, Look.inset).padding(.top, Look.apart)
+                // Its room comes and goes in one piece: a gap that grew would send the window a new height at every step.
+                .padding(.horizontal, Look.inset).padding(.top, Look.apart).padding(.bottom, Look.apart - Look.near)
                 .transition(Motion.opening)
             }
             CurveEditor(tone: tone, foundation: foundation, live: live, isDimmed: isDimmed, selected: $selected, onChange: onChange)
-                .frame(height: height).padding(.top, picking ? Look.apart : Look.near)
+                .frame(height: height).padding(.top, Look.near)
             if let band = tone.bands.first(where: { $0.id == selected }) {
                 BandControls(tone: tone, band: band, selected: $selected, onChange: onChange).padding(.horizontal, Look.inset).padding(.top, Look.apart)
                     .transition(Motion.opening)

@@ -23,6 +23,11 @@ final class StatusPanel: NSObject, NSWindowDelegate {
         override func cancelOperation(_ sender: Any?) { dismiss() }
     }
 
+    /// Measures from its top edge, so what it holds stays there when its height changes.
+    private final class TopDown: NSView {
+        override var isFlipped: Bool { true }
+    }
+
     init(store: Store) {
         self.store = store
         super.init()
@@ -107,11 +112,17 @@ final class StatusPanel: NSObject, NSWindowDelegate {
         }
         let host = NSHostingView(rootView: frame.environmentObject(store))
         host.sizingOptions = []
-        host.wantsLayer = true
-        host.layer?.cornerRadius = Look.radius
-        host.layer?.cornerCurve = .continuous
-        host.layer?.masksToBounds = true
-        panel.contentView = host
+        // As tall as it can ever be and held by its top edge: the window only uncovers it, so nothing in it is laid out again
+        // while the window moves. Laid out at every step it came a frame late, and the panel shook.
+        host.frame = NSRect(x: 0, y: 0, width: Look.width, height: top - room.minY)
+        host.autoresizingMask = []
+        let window = TopDown()
+        window.wantsLayer = true
+        window.layer?.cornerRadius = Look.radius
+        window.layer?.cornerCurve = .continuous
+        window.layer?.masksToBounds = true
+        window.addSubview(host)
+        panel.contentView = window
         panel.title = "Otho"
         panel.level = .popUpMenu
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
@@ -168,7 +179,6 @@ private struct PanelFrame<Content: View>: View {
             }
         }
         .scrollBounceBehavior(.basedOnSize)
-        // While the window grows it is shorter than what it holds, which is not something to scroll.
         .scrollIndicators((size?.height ?? 0) < room ? .never : .automatic)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Color.ground)
