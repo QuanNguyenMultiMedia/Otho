@@ -53,6 +53,7 @@ enum Snapshot {
     private static let states: [(String, (Store) -> Void)] = [
         ("panel", { _ in }),
         ("long", { $0.profile.tone.name = "Tangzu Wan'er (Emerald)" }),
+        ("login", { $0.error = Problem("Allow Otho under Login Items to open it at login.", page: .loginItems); $0.expanded = .shortcuts }),
         ("off", { $0.settings.enabled = false }),
         ("naming", { _ in }),
         ("output", { $0.expanded = .output; $0.profile.stage.crossfeed = true }),
@@ -67,7 +68,7 @@ enum Snapshot {
         ("tasting", { $0.startTasting() }),
         ("app", { $0.expanded = .app("com.apple.Music") }),
         ("speakers", { s in s.settings = SavedState() }),
-        ("error", { $0.error = "Audio capture is off. Allow Otho in System Settings › Privacy & Security › Screen & System Audio Recording. (-1)" }),
+        ("error", { $0.error = Problem("Audio capture is off. Allow Otho under Screen & System Audio Recording. (-1)", page: .systemAudio) }),
     ]
 
     private static func makeStore() -> Store {

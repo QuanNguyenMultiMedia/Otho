@@ -41,11 +41,14 @@ struct PanelView: View {
 
     @ViewBuilder private var notices: some View {
         if let error = store.error {
-            notice(error, color: .alarm) { if store.faulted { Button("Restart", action: store.restartAudio) } }
+            notice(error.text, color: .alarm) {
+                if store.faulted { Button("Restart", action: store.restartAudio) }
+                if let page = error.page { Button("Open Settings", action: page.open) }
+            }
         }
         if store.needsPermission {
             notice("Otho needs permission to record system audio.", color: .ink) {
-                Button("Open Settings") { NSWorkspace.shared.open(CapturePermission.settingsPage) }
+                Button("Open Settings", action: SettingsPage.systemAudio.open)
             }
         }
     }

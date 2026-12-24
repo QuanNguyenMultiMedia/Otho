@@ -55,8 +55,8 @@ final class AudioEngine: @unchecked Sendable {
     private(set) var dsp = DSP(sampleRate: 48000, strips: 1)
     private var route: Route?
     var sampleRate: Double { dsp.sampleRate }
-    private(set) var lastError: String? {
-        didSet { if let lastError, lastError != oldValue { Log.error("engine: \(lastError)") } }
+    private(set) var lastError: Problem? {
+        didSet { if let lastError, lastError != oldValue { Log.error("engine: \(lastError.text)") } }
     }
 
     private var tappedGroups: [String: Set<AudioObjectID>] = [:]
@@ -69,7 +69,7 @@ final class AudioEngine: @unchecked Sendable {
     /// ~300 ms coreaudiod takes to build a route.
     func start(_ config: RouteConfig) {
         let old = route
-        func fail(_ message: String, _ new: Route) {
+        func fail(_ message: Problem, _ new: Route) {
             lastError = message
             new.teardown()
             stop()
@@ -99,7 +99,7 @@ final class AudioEngine: @unchecked Sendable {
             var tap = AudioObjectID(kAudioObjectUnknown)
             let status = AudioHardwareCreateProcessTap(desc, &tap)
             guard status == noErr else {
-                fail("Audio capture is off. Allow Otho in System Settings › Privacy & Security › Screen & System Audio Recording. (\(status))", new)
+                fail(Problem("Audio capture is off. Allow Otho under Screen & System Audio Recording. (\(status))", page: .systemAudio), new)
                 return false
             }
             new.taps.append(tap)

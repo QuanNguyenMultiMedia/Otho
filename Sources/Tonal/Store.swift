@@ -47,7 +47,7 @@ final class Store: ObservableObject {
     @Published var expanded: Expansion?
     @Published private(set) var faulted = false
     @Published private(set) var apps: [AudioApp] = []
-    @Published var error: String?
+    @Published var error: Problem?
     @Published private(set) var launchAtLogin = SMAppService.mainApp.status == .enabled
     /// macOS hasn't let Tonal hear the apps yet. No route runs, so they play as if Tonal weren't there.
     @Published private(set) var needsPermission = false
@@ -266,7 +266,7 @@ final class Store: ObservableObject {
         panel.nameFieldStringValue = "\(p.name) ParametricEQ.txt"
         NSApp.activate(ignoringOtherApps: true)
         guard panel.runModal() == .OK, let url = panel.url else { return }
-        do { try p.parametricText.write(to: url, atomically: true, encoding: .utf8) } catch { self.error = error.localizedDescription }
+        do { try p.parametricText.write(to: url, atomically: true, encoding: .utf8) } catch { self.error = Problem(error.localizedDescription) }
     }
 
     // MARK: Shortcuts
@@ -333,8 +333,8 @@ final class Store: ObservableObject {
             error = "Move Otho to the Applications folder first."
             return
         }
-        do { on ? try SMAppService.mainApp.register() : try SMAppService.mainApp.unregister() } catch { self.error = error.localizedDescription }
-        if on, SMAppService.mainApp.status == .requiresApproval { error = "Allow Otho in System Settings › General › Login Items." }
+        do { on ? try SMAppService.mainApp.register() : try SMAppService.mainApp.unregister() } catch { self.error = Problem(error.localizedDescription) }
+        if on, SMAppService.mainApp.status == .requiresApproval { error = Problem("Allow Otho under Login Items to open it at login.", page: .loginItems) }
         launchAtLogin = SMAppService.mainApp.status == .enabled
     }
 

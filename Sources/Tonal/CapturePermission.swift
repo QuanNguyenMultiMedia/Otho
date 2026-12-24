@@ -34,6 +34,4 @@ enum CapturePermission {
             Task { @MainActor in then() }
         }
     }
-
-    static let settingsPage = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_AudioCapture")!
 }
