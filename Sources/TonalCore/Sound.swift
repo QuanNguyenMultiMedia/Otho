@@ -50,6 +50,12 @@ public enum Listening: Equatable, Sendable {
 }
 
 public enum Sound {
+    /// How loud a profile plays next to the untouched sound (1 is equal).
+    public static func loudness(_ p: OutputProfile, enabled: Bool) -> Double {
+        let full = p.foundation + p.tone.bands
+        return p.volume * (enabled ? pow(10, (Curve.preamp(full) + Curve.loudness(full)) / 20) : 1)
+    }
+
     public static func output(_ p: OutputProfile, enabled: Bool, listening: Listening) -> (bands: [Band], preamp: Double) {
         let full = p.foundation + p.tone.bands
         switch listening {

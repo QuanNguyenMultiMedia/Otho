@@ -27,8 +27,9 @@ enum Log {
             rotateIfNeeded()
             guard let data = line.data(using: .utf8) else { return }
             if let handle = try? FileHandle(forWritingTo: fileURL) {
-                handle.seekToEndOfFile()
-                handle.write(data)
+                // The older calls raise an exception on a full disk, which ends the app.
+                _ = try? handle.seekToEnd()
+                try? handle.write(contentsOf: data)
                 try? handle.close()
             } else {
                 try? data.write(to: fileURL)

@@ -4,7 +4,7 @@ import Foundation
 /// Fail-silent guard. While Tonal routes audio, apps are muted at the source and only Tonal's output reaches
 /// the device. If Tonal dies, Core Audio removes the taps and every app jumps back to full, unprocessed level.
 /// A separate watchdog process waits on Tonal's exit and, unless Tonal left a clean-exit marker, mutes the output
-/// device at once, so a crash ends in silence instead of a volume jump.
+/// device at once, so a crash ends in silence instead of a volume jump. It then opens Tonal again.
 enum Watchdog {
     static let flag = "--watchdog"
 
@@ -14,26 +14,85 @@ enum Watchdog {
         return dir.appendingPathComponent("clean-exit-\(pid)")
     }
 
-    /// What the watchdog changed, so the next launch can put it back.
-    private struct Muted: Codable {
+    /// What was changed on an output, so it can be put back.
+    private struct Held: Codable {
         let device: String
-        /// By channel; empty when the mute switch was used.
+        /// By channel, as they were; empty when the mute switch was used.
         var volumes: [UInt32: Float32] = [:]
+        /// What the volumes were set to; nil after a crash, which sets them to zero.
+        var lowered: [UInt32: Float32]?
     }
-    private static var mutedFile: URL { marker(for: 0).deletingLastPathComponent().appendingPathComponent("muted.json") }
-
-    /// Tonal side: once audio runs through Tonal again, a mute left by a crash or Force Quit is lifted.
-    static func undoMute() {
-        guard let data = try? Data(contentsOf: mutedFile) else { return }
-        try? FileManager.default.removeItem(at: mutedFile)
-        guard let m = try? JSONDecoder().decode(Muted.self, from: data),
-              let device = CA.outputDevices.first(where: { CA.getString($0, kAudioDevicePropertyDeviceUID) == m.device }) else { return }
-        if m.volumes.isEmpty { _ = set(device, kAudioDevicePropertyMute, channel: 0, UInt32(0)) }
-        // A volume someone raised since is theirs.
-        for (channel, volume) in m.volumes where volumeOf(device, channel) == 0 {
-            _ = set(device, kAudioDevicePropertyVolumeScalar, channel: channel, volume)
+    static let folder = marker(for: 0).deletingLastPathComponent()
+    private static var heldFile: URL { folder.appendingPathComponent("muted.json") }
+    private static var held: [Held] {
+        get {
+            guard let data = try? Data(contentsOf: heldFile) else { return [] }
+            // Up to 1.4 the file held a single output.
+            return (try? JSONDecoder().decode([Held].self, from: data)) ?? (try? JSONDecoder().decode(Held.self, from: data)).map { [$0] } ?? []
         }
-        Log.info("lifted the mute left by the last crash")
+        set {
+            if newValue.isEmpty { try? FileManager.default.removeItem(at: heldFile) } else { try? JSONEncoder().encode(newValue).write(to: heldFile, options: .atomic) }
+        }
+    }
+
+    /// Otho side: lifts the mute left by a crash or Force Quit. Returns whether there was one.
+    @discardableResult
+    static func liftMute() -> Bool {
+        let lifted = putBack { $0.lowered == nil }
+        if lifted { Log.info("lifted the mute left by the last crash") }
+        return lifted
+    }
+
+    /// Otho side: once sound runs through Otho again, an output turned down by `lowerOutput` gets its volume back.
+    static func raiseOutput() {
+        if putBack({ $0.lowered != nil }) { Log.info("output volume back to where it was") }
+    }
+
+    /// Entries for an output that isn't connected wait until it is.
+    private static func putBack(_ isWanted: (Held) -> Bool) -> Bool {
+        let all = held
+        guard all.contains(where: isWanted) else { return false }
+        let devices = Dictionary(CA.outputDevices.map { (CA.getString($0, kAudioDevicePropertyDeviceUID) ?? "", $0) }, uniquingKeysWith: { a, _ in a })
+        var left: [Held] = [], found = false
+        for entry in all {
+            guard isWanted(entry), let device = devices[entry.device] else { left.append(entry); continue }
+            found = true
+            if entry.volumes.isEmpty { _ = set(device, kAudioDevicePropertyMute, channel: 0, UInt32(0)) }
+            // A volume someone changed since is theirs.
+            for (channel, volume) in entry.volumes {
+                guard let now = volumeOf(device, channel), abs(now - (entry.lowered?[channel] ?? 0)) < 0.01 else { continue }
+                _ = set(device, kAudioDevicePropertyVolumeScalar, channel: channel, volume)
+            }
+        }
+        if found { held = left }
+        return found
+    }
+
+    /// Otho side: turns the output down to `loudness` of its level before apps play to it directly.
+    static func lowerOutput(to loudness: Double) {
+        guard loudness < 0.5 else { return }
+        for device in parts(of: CA.defaultOutputDevice) {
+            guard let uid = CA.getString(device, kAudioDevicePropertyDeviceUID), !held.contains(where: { $0.device == uid }) else { continue }
+            var entry = Held(device: uid, lowered: [:])
+            for channel: UInt32 in 0...8 {
+                guard let was = volumeOf(device, channel) else { continue }
+                // Decibels where the output has them: its 0 to 1 scale follows a curve of its own.
+                let level = volumeOf(device, channel, kAudioDevicePropertyVolumeDecibels)
+                let isSet = level.map { set(device, kAudioDevicePropertyVolumeDecibels, channel: channel, max($0 + Float32(20 * log10(max(loudness, 1e-4))), -96)) } ?? false
+                guard isSet || set(device, kAudioDevicePropertyVolumeScalar, channel: channel, was * Float32(loudness)) else { continue }
+                entry.volumes[channel] = was
+                entry.lowered?[channel] = volumeOf(device, channel) ?? was * Float32(loudness)
+            }
+            guard !entry.volumes.isEmpty else { continue }
+            held.append(entry)
+            Log.warn("turned '\(CA.getString(device, kAudioObjectPropertyName) ?? "?")' down to \(Int(loudness * 100))%, so apps don't jump in level")
+        }
+    }
+
+    /// A Multi-Output Device has no volume or mute of its own; the devices in it do.
+    private static func parts(of device: AudioObjectID) -> [AudioObjectID] {
+        let members = CA.outputMembers(of: device)
+        return members.isEmpty ? [device] : members
     }
 
     private static func set<T: BitwiseCopyable>(_ device: AudioObjectID, _ selector: AudioObjectPropertySelector, channel: UInt32, _ value: T) -> Bool {
@@ -43,19 +102,29 @@ enum Watchdog {
             && AudioObjectSetPropertyData(device, &addr, 0, nil, UInt32(MemoryLayout<T>.size), &value) == noErr
     }
 
-    private static func volumeOf(_ device: AudioObjectID, _ channel: UInt32) -> Float32? {
-        var addr = AudioObjectPropertyAddress(mSelector: kAudioDevicePropertyVolumeScalar, mScope: kAudioDevicePropertyScopeOutput, mElement: channel)
+    private static func volumeOf(_ device: AudioObjectID, _ channel: UInt32, _ selector: AudioObjectPropertySelector = kAudioDevicePropertyVolumeScalar) -> Float32? {
+        var addr = AudioObjectPropertyAddress(mSelector: selector, mScope: kAudioDevicePropertyScopeOutput, mElement: channel)
         var value: Float32 = 0, size = UInt32(MemoryLayout<Float32>.size)
         return AudioObjectHasProperty(device, &addr) && AudioObjectGetPropertyData(device, &addr, 0, nil, &size, &value) == noErr ? value : nil
     }
 
-    /// Tonal side: spawn the watchdog for this process.
+    /// Otho side: spawn the watchdog for this process.
     static func spawn() {
-        guard let exe = Bundle.main.executablePath else { return }
         clearOldMarkers()
+        guardOutput(false)
+        launch()
+    }
+
+    private static func launch() {
+        guard let exe = Bundle.main.executablePath else { return }
         let p = Process()
         p.executableURL = URL(fileURLWithPath: exe)
         p.arguments = [flag, String(getpid())]
+        // It only ends before Otho when something ends it.
+        p.terminationHandler = { _ in
+            Log.warn("watchdog ended; starting another")
+            DispatchQueue.global().asyncAfter(deadline: .now() + 2) { launch() }
+        }
         do {
             try p.run()
             Log.info("watchdog spawned pid=\(p.processIdentifier) guarding pid=\(getpid())")
@@ -79,14 +148,27 @@ enum Watchdog {
         }
     }
 
-    /// Tonal side: call on a deliberate quit, before the route is torn down.
+    /// Otho side: whether a crash now would make the apps jump in level. While it wouldn't, the clean-exit marker is there.
+    static func guardOutput(_ on: Bool) {
+        guard !isQuitting else { return }
+        let file = marker(for: getpid())
+        if on { try? FileManager.default.removeItem(at: file) } else { FileManager.default.createFile(atPath: file.path, contents: nil) }
+    }
+
+    /// A route still being built must not take the marker away again.
+    private static var isQuitting = false
+
+    /// Otho side: call on a deliberate quit, before the route is torn down.
     static func markCleanExit() {
-        FileManager.default.createFile(atPath: marker(for: getpid()).path, contents: nil)
+        guardOutput(false)
+        isQuitting = true
         Log.info("clean-exit marker written")
     }
 
     /// Watchdog side: never returns.
     static func run(guarding pid: pid_t) -> Never {
+        // Whatever ends Otho by name also reaches this process, which must outlive it.
+        for sent in [SIGTERM, SIGINT, SIGHUP] { signal(sent, SIG_IGN) }
         Log.info("watchdog running, guarding pid=\(pid)")
         let ended: @Sendable () -> Void = {
             let m = marker(for: pid)
@@ -94,7 +176,8 @@ enum Watchdog {
                 try? FileManager.default.removeItem(at: m)
                 Log.info("guarded pid=\(pid) exited cleanly; watchdog done")
             } else {
-                muteOutput(reason: "Tonal pid=\(pid) died without a clean exit")
+                muteOutput(reason: "Otho pid=\(pid) died without a clean exit")
+                reopen()
             }
             Log.flush()
             exit(0)
@@ -107,23 +190,54 @@ enum Watchdog {
         dispatchMain()
     }
 
-    /// Mutes the default output device; falls back to zero volume on every channel.
+    /// Brings Otho back, which lifts the mute. Twice within a minute it would only crash again, so the person decides.
+    private static func reopen() {
+        let file = folder.appendingPathComponent("reopened")
+        let last = (try? file.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate ?? .distantPast
+        if abs(last.timeIntervalSinceNow) > 60 {
+            FileManager.default.createFile(atPath: file.path, contents: nil)
+            // By path: another copy may have the same bundle ID.
+            let open = Process()
+            open.executableURL = URL(fileURLWithPath: "/usr/bin/open")
+            open.arguments = [Bundle.main.bundlePath]
+            do {
+                try open.run()
+                open.waitUntilExit()
+                Log.info("reopened Otho (status \(open.terminationStatus))")
+                if open.terminationStatus == 0 { return }
+            } catch { Log.error("could not reopen Otho: \(error.localizedDescription)") }
+        }
+        guard !held.filter({ $0.lowered == nil }).isEmpty else { return }
+        Log.error("Otho is not coming back; asking whether to unmute")
+        // The system's own alert: there is no Otho window left to say it in.
+        var answer: CFOptionFlags = 0
+        CFUserNotificationDisplayAlert(0, kCFUserNotificationCautionAlertLevel, nil, nil, nil, "Otho stopped working" as CFString,
+                                       "Your Mac is muted, so the sound didn't get louder all at once. Turn the volume down before you unmute." as CFString,
+                                       "Unmute" as CFString, "Keep Muted" as CFString, nil, &answer)
+        if answer & 3 == kCFUserNotificationDefaultResponse { liftMute() }
+    }
+
+    /// Mutes the default output; falls back to zero volume on every channel.
     static func muteOutput(reason: String) {
-        let device = CA.defaultOutputDevice
-        let name = CA.getString(device, kAudioObjectPropertyName) ?? "?"
-        // Already muted by its owner: nothing to do, and nothing to lift later.
-        if CA.get(device, kAudioDevicePropertyMute, scope: kAudioDevicePropertyScopeOutput, default: UInt32(0)) != 0 { return }
-        var record = Muted(device: CA.getString(device, kAudioDevicePropertyDeviceUID) ?? "")
-        var muted = set(device, kAudioDevicePropertyMute, channel: 0, UInt32(1))
-        if !muted {
-            for channel: UInt32 in 0...8 {
-                guard let was = volumeOf(device, channel), set(device, kAudioDevicePropertyVolumeScalar, channel: channel, Float32(0)) else { continue }
-                record.volumes[channel] = was
-                muted = true
+        for device in parts(of: CA.defaultOutputDevice) {
+            let name = CA.getString(device, kAudioObjectPropertyName) ?? "?"
+            // Already muted by its owner: nothing to do, and nothing to lift later.
+            if CA.get(device, kAudioDevicePropertyMute, scope: kAudioDevicePropertyScopeOutput, default: UInt32(0)) != 0 { continue }
+            var record = Held(device: CA.getString(device, kAudioDevicePropertyDeviceUID) ?? "")
+            var muted = set(device, kAudioDevicePropertyMute, channel: 0, UInt32(1))
+            if !muted {
+                for channel: UInt32 in 0...8 {
+                    guard let was = volumeOf(device, channel), set(device, kAudioDevicePropertyVolumeScalar, channel: channel, Float32(0)) else { continue }
+                    record.volumes[channel] = was
+                    muted = true
+                }
+            }
+            if muted {
+                held = held.filter { $0.device != record.device || $0.lowered != nil } + [record]
+                Log.error("FAIL-SILENT: muted output '\(name)' — \(reason)")
+            } else {
+                Log.error("FAIL-SILENT FAILED: could not mute or zero output '\(name)' — \(reason)")
             }
         }
-        if muted { try? JSONEncoder().encode(record).write(to: mutedFile) }
-        if muted { Log.error("FAIL-SILENT: muted output '\(name)' — \(reason)") }
-        else { Log.error("FAIL-SILENT FAILED: could not mute or zero output '\(name)' — \(reason)") }
     }
 }

@@ -24,7 +24,8 @@ public struct OutputMap: Sendable, Equatable {
             if total == 1 {
                 for i in 0..<frames { out[i * channels + c] = (stereo[2 * i] + stereo[2 * i + 1]) / 2 }
             } else if mirrored || at == l || at == r {
-                let side = mirrored ? at % 2 : at == l ? 0 : 1
+                // Each device's own channels count from its left one, so a mono device among them doesn't swap the rest.
+                let side = mirrored ? (channels > 1 ? c : at) % 2 : at == l ? 0 : 1
                 for i in 0..<frames { out[i * channels + c] = stereo[2 * i + side] }
             } else {
                 for i in 0..<frames { out[i * channels + c] = 0 }

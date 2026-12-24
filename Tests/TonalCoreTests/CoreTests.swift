@@ -138,6 +138,7 @@ final class CoreTests: XCTestCase {
         XCTAssertEqual(play(OutputMap(left: 2, right: 3), [4]), [0, 0, 1, 0.5])
         XCTAssertEqual(play(OutputMap(left: 2, right: 3), [2]), [1, 0.5], "a pair the output doesn't have")
         XCTAssertEqual(play(OutputMap(mirrored: true), [2, 2]), [1, 0.5, 1, 0.5])
+        XCTAssertEqual(play(OutputMap(mirrored: true), [1, 2]), [1, 1, 0.5], "a mono device first doesn't swap the next one")
     }
 
     func testNewBandsDoNotLandOnExistingOnes() {
@@ -242,7 +243,11 @@ final class CoreTests: XCTestCase {
         let dsp = DSP(sampleRate: rate, strips: 1); dsp.prepare()
         var bad = sine(440, 0.3, seconds: 0.2); bad[4000] = .nan
         XCTAssertTrue(render(dsp, [bad]).allSatisfy(\.isFinite))
+        XCTAssertFalse(dsp.faulted, "a broken app doesn't stop the output")
+        dsp.set(MasterSettings(volume: .infinity))
+        XCTAssertTrue(render(dsp, [bad]).allSatisfy(\.isFinite))
         XCTAssertTrue(dsp.faulted)
+        dsp.set(MasterSettings())
         dsp.requestRestart()
         let out = render(dsp, [sine(440, 0.3, seconds: 1)])
         XCTAssertFalse(dsp.faulted)
@@ -307,6 +312,52 @@ final class CoreTests: XCTestCase {
         let p = Preset.parseAutoEQ("Preamp: -6.1 dB\r\nFilter 1: ON LSC Fc 105 Hz Gain 5.5 dB Q 0.70\nFilter 2: OFF PK Fc 1 Hz Gain 1 dB Q 1\nFilter 3: ON PK Fc 2000 Hz Gain -3 dB Q 1.4", name: "X")
         XCTAssertEqual(p?.bands.map(\.gain), [5.5, -3])
         XCTAssertNil(Preset.parseAutoEQ("hello", name: "X"))
+    }
+
+    func testOneBrokenAppLeavesTheOthersPlaying() {
+        let dsp = DSP(sampleRate: rate, strips: 2)
+        dsp.prepare()
+        let good = sine(440, 0.3, seconds: 1)
+        let out = render(dsp, [good, [Float](repeating: .nan, count: good.count)])
+        XCTAssertGreaterThan(dsp.droppedBlocks, 0)
+        XCTAssertEqual(db(out.suffix(20000)), db(good.suffix(20000)), accuracy: 0.1)
+        XCTAssertGreaterThan(dsp.lastCallback, 0)
+    }
+
+    func testRetriesSlowDownAndEnd() {
+        var r = RouteRetry(), waits: [TimeInterval] = []
+        while !r.gaveUp { r.failed(); if !r.gaveUp { waits.append(r.delay) } }
+        XCTAssertEqual(waits, [2, 4, 8, 16, 30, 30, 30, 30])
+        XCTAssertGreaterThan(waits.reduce(0, +), 90, "coreaudiod can take this long after login")
+    }
+
+    func testOneBadSettingDoesNotCostTheRest() throws {
+        let d = UserDefaults(suiteName: "tonal.tests.bad")!
+        d.removePersistentDomain(forName: "tonal.tests.bad")
+        defer { d.removePersistentDomain(forName: "tonal.tests.bad") }
+        let band = #"{"id":"6F0E5A0C-6C5B-4B8E-9C53-0D2A7C1D2E3F","kind":"PK","frequency":100,"gain":500,"q":0}"#
+        let saved = #"{"enabled":"yes","levels":true,"apps":{"a":{"volume":0.2},"b":{"volume":"loud"},"c":{"volume":40}},"presets":[{"name":1},{"name":"Mine","bands":[]}],"shortcuts":{"later":{"keyCode":1,"modifiers":0,"label":"A"},"toggle":{"keyCode":2,"modifiers":0,"label":"B"}},"outputs":{"DAC":{"volume":0.3,"tone":{"name":"X","bands":[\#(band)]}}}}"#
+        d.set(Data(saved.utf8), forKey: "settings")
+        let s = SavedState.load(from: d, currentOutput: "DAC")
+        XCTAssertTrue(s.enabled && s.levels)
+        XCTAssertEqual(s.apps.mapValues(\.volume), ["a": 0.2, "c": 2])
+        XCTAssertEqual(s.presets.map(\.name), ["Mine"])
+        XCTAssertEqual(Array(s.shortcuts.keys), [.toggle])
+        XCTAssertEqual(s.outputs["DAC"]?.volume, 0.3)
+        XCTAssertEqual(s.outputs["DAC"]?.tone.bands.first?.gain, 24)
+        XCTAssertEqual(s.outputs["DAC"]?.tone.bands.first?.q, 0.05)
+        XCTAssertEqual(d.data(forKey: SavedState.rejectedKey), Data(saved.utf8))
+        // Settings that can't be written leave the last good ones in place.
+        var broken = s
+        broken.apps["a"]?.volume = .nan
+        broken.save(to: d)
+        XCTAssertNotNil(d.data(forKey: "settings"))
+    }
+
+    func testLoudnessNextToTheUntouchedSound() {
+        XCTAssertEqual(Sound.loudness(OutputProfile(volume: 0.25), enabled: true), 0.25, accuracy: 0.01)
+        XCTAssertLessThan(Sound.loudness(OutputProfile(tone: Preset.builtIn[1]), enabled: true), 1)
+        XCTAssertEqual(Sound.loudness(OutputProfile(tone: Preset.builtIn[1]), enabled: false), 1)
     }
 
     func testSettingsMigrateAndRoundTrip() throws {

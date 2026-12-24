@@ -84,6 +84,12 @@ public final class DSP: @unchecked Sendable {
     public var limitedSamples = 0
     public var shortBuffers = 0
     public var nanEvents = 0
+    /// Blocks left out of the mix because one app's sound turned NaN or infinite.
+    public var droppedBlocks = 0
+    /// `ProcessInfo.systemUptime` of the last callback, or 0. It stands still while the Mac sleeps.
+    public private(set) var lastCallback: TimeInterval = 0
+    /// The longest any callback took, in seconds.
+    public var slowestRender: TimeInterval = 0
     public private(set) var heardSignal = false
     /// Latched when the signal turns NaN or infinite; silent until `requestRestart`.
     public private(set) var faulted = false
@@ -101,6 +107,7 @@ public final class DSP: @unchecked Sendable {
         mixBuffer.initialize(repeating: 0, count: Self.maxFrames * 2)
         stripBuffer.initialize(repeating: 0, count: Self.maxFrames * 2)
         smoothing = Float(1 - exp(-1 / (0.03 * sampleRate)))
+        _ = Self.secondsPerTick  // worked out here, not on the audio thread
     }
 
     deinit { limiter.deallocate(); mixBuffer.deallocate(); stripBuffer.deallocate() }
@@ -142,8 +149,24 @@ public final class DSP: @unchecked Sendable {
 
     // MARK: Audio thread
 
+    private var beganAt: TimeInterval = 0
+    private static let secondsPerTick: Double = {
+        var base = mach_timebase_info_data_t()
+        mach_timebase_info(&base)
+        return Double(base.numer) / Double(base.denom) / 1e9
+    }()
+    private static func uptime() -> TimeInterval { Double(mach_absolute_time()) * secondsPerTick }
+
+    private static func isFinite(_ x: UnsafePointer<Float>, frames: Int) -> Bool {
+        var sum: Float = 0
+        for i in 0..<frames * 2 { sum += x[i] * 0 }
+        return sum == 0
+    }
+
     public func begin(frames: Int) {
         callbacks += 1
+        beganAt = Self.uptime()
+        lastCallback = beganAt
         if restartRequested {
             restartRequested = false
             eq.snap()
@@ -180,6 +203,12 @@ public final class DSP: @unchecked Sendable {
         let s = strips[t], x = stripBuffer, right = ch > 1 ? 1 : 0
         for i in 0..<n { x[2 * i] = data[i * ch]; x[2 * i + 1] = data[i * ch + right] }
         s.eq.process(x, frames: n)
+        // One app's broken sound is left out; the others play on.
+        guard Self.isFinite(x, frames: n) else {
+            droppedBlocks += 1
+            s.eq.snap(); s.loudness.reset(); s.smoothGain = 0; s.levelGain = 1
+            return
+        }
         s.loudness.measure(x, frames: n)
         let levelTarget = levels ? Self.levelGain(s.loudness.history) : 1
         let levelK = Float(1 - exp(-1 / (0.4 * sampleRate)))
@@ -206,11 +235,7 @@ public final class DSP: @unchecked Sendable {
         }
         eq.process(x, frames: frames)
         // A filter that blew up must never reach the ears, and must not poison the limiter's memory.
-        if !faulted {
-            var sum: Float = 0
-            for i in 0..<frames * 2 { sum += x[i] * 0 }
-            if sum != 0 || sum.isNaN { nanEvents += 1; faulted = true }
-        }
+        if !faulted, !Self.isFinite(x, frames: frames) { nanEvents += 1; faulted = true }
         if faulted { x.update(repeating: 0, count: frames * 2); return }
         stage.process(x, frames: frames)
         limitedSamples += limiter.process(x, frames: frames)
@@ -220,5 +245,6 @@ public final class DSP: @unchecked Sendable {
         }
         if !heardSignal, frames > 0, x[0] != 0 { heardSignal = true }
         spectrum.write(x, frames: frames)
+        slowestRender = max(slowestRender, Self.uptime() - beganAt)
     }
 }

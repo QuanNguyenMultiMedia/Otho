@@ -14,25 +14,44 @@ public struct SavedState: Codable, Equatable, Sendable {
 
     public init() {}
 
-    /// Fields missing from an older version take their defaults.
+    /// Fields missing from an older version take their defaults. One that can't be read is left out, so it never costs
+    /// the rest: losing everything would also lose the volume.
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
-        enabled = try c.decodeIfPresent(Bool.self, forKey: .enabled) ?? true
-        levels = try c.decodeIfPresent(Bool.self, forKey: .levels) ?? false
-        ducks = try c.decodeIfPresent(Bool.self, forKey: .ducks) ?? false
-        outputs = try c.decodeIfPresent([String: OutputProfile].self, forKey: .outputs) ?? [:]
-        apps = try c.decodeIfPresent([String: AppSettings].self, forKey: .apps) ?? [:]
-        presets = try c.decodeIfPresent([Preset].self, forKey: .presets) ?? []
-        shortcuts = try c.decodeIfPresent([ShortcutAction: Shortcut].self, forKey: .shortcuts) ?? [:]
+        func read<T: Decodable>(_ type: T.Type, _ key: CodingKeys) -> T? {
+            guard c.contains(key) else { return nil }
+            let value = try? c.decode(type, forKey: key)
+            if value == nil { (decoder.userInfo[Losses.key] as? Losses)?.count += 1 }
+            return value
+        }
+        func readAll<T: Decodable>(_ type: T.Type, _ key: CodingKeys) -> [String: T] {
+            (read([String: Readable<T>].self, key) ?? [:]).compactMapValues(\.value)
+        }
+        enabled = read(Bool.self, .enabled) ?? true
+        levels = read(Bool.self, .levels) ?? false
+        ducks = read(Bool.self, .ducks) ?? false
+        outputs = readAll(OutputProfile.self, .outputs).mapValues(\.inRange)
+        apps = readAll(AppSettings.self, .apps).mapValues(\.inRange)
+        presets = (read([Readable<Preset>].self, .presets) ?? []).compactMap(\.value).map(\.inRange)
+        shortcuts = Dictionary(uniqueKeysWithValues: readAll(Shortcut.self, .shortcuts).compactMap { name, s in
+            ShortcutAction(rawValue: name).map { ($0, s) }
+        })
     }
 
     private static let key = "settings"
+    /// Settings that couldn't be read in full, kept as they were.
+    static let rejectedKey = "settings.rejected"
 
     /// - Parameter currentOutput: receives the sound of Tonal 1.0, which had one curve for every output.
     public static func load(from defaults: UserDefaults, currentOutput: String) -> SavedState {
-        if let data = defaults.data(forKey: key), let s = try? JSONDecoder().decode(SavedState.self, from: data) { return s }
+        let decoder = JSONDecoder(), losses = Losses()
+        decoder.userInfo[Losses.key] = losses
+        if let data = defaults.data(forKey: key) {
+            let s = try? decoder.decode(SavedState.self, from: data)
+            if s == nil || losses.count > 0 { defaults.set(data, forKey: rejectedKey) }
+            if let s { return s }
+        }
         var s = SavedState()
-        let decoder = JSONDecoder()
         s.enabled = defaults.object(forKey: "enabled") as? Bool ?? true
         s.apps = (defaults.dictionary(forKey: "appVolumes") as? [String: Double] ?? [:]).mapValues { AppSettings(volume: $0) }
         s.presets = defaults.data(forKey: "userPresets").flatMap { try? decoder.decode([Preset].self, from: $0) } ?? []
@@ -47,7 +66,58 @@ public struct SavedState: Codable, Equatable, Sendable {
         return s
     }
 
+    /// Keeps the last good settings when these can't be written.
     public func save(to defaults: UserDefaults) {
-        defaults.set(try? JSONEncoder().encode(self), forKey: Self.key)
+        guard let data = try? JSONEncoder().encode(self) else { return }
+        defaults.set(data, forKey: Self.key)
     }
+}
+
+/// Counts what `SavedState` had to leave out.
+private final class Losses: @unchecked Sendable {
+    static let key = CodingUserInfoKey(rawValue: "losses")!
+    var count = 0
+}
+
+/// An entry of a list or dictionary that is nil, and counted, when it can't be read.
+private struct Readable<T: Decodable>: Decodable {
+    let value: T?
+    init(from decoder: Decoder) throws {
+        value = try? T(from: decoder)
+        if value == nil { (decoder.userInfo[Losses.key] as? Losses)?.count += 1 }
+    }
+}
+
+private extension Double {
+    func within(_ range: ClosedRange<Double>) -> Double { min(max(self, range.lowerBound), range.upperBound) }
+}
+
+private extension Band {
+    var inRange: Band {
+        var b = self
+        b.frequency = frequency.within(1...96000)
+        b.gain = gain.within(-Preset.gainLimit...Preset.gainLimit)
+        b.q = q.within(0.05...100)
+        return b
+    }
+}
+
+private extension Preset {
+    var inRange: Preset { Preset(name: name, bands: bands.map(\.inRange)) }
+}
+
+private extension OutputProfile {
+    var inRange: OutputProfile {
+        var p = self
+        p.tone = tone.inRange
+        p.correction = correction?.inRange
+        p.personal = personal?.map(\.inRange)
+        p.volume = volume.within(0...2)
+        p.stage.balance = stage.balance.within(-1...1)
+        return p
+    }
+}
+
+private extension AppSettings {
+    var inRange: AppSettings { AppSettings(volume: volume.within(0...2), tone: tone?.inRange) }
 }

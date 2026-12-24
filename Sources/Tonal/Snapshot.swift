@@ -129,6 +129,7 @@ enum Snapshot {
         ("app", { $0.expanded = .app("com.apple.Music") }),
         ("speakers", { s in s.settings = SavedState() }),
         ("error", { $0.error = Problem("Audio capture is off. Allow Otho under Screen & System Audio Recording. (-1)", page: .systemAudio) }),
+        ("unusable", { $0.error = .unusableOutput }),
     ]
 
     private static func makeStore() -> Store {

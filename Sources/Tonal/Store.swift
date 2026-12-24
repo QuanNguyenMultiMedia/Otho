@@ -64,8 +64,7 @@ final class Store: ObservableObject {
     var onPermissionAnswer: (() -> Void)?
 
     init() {
-        isLive = NSRunningApplication.runningApplications(withBundleIdentifier: Bundle.main.bundleIdentifier ?? "")
-            .filter { $0.processIdentifier != getpid() }.isEmpty
+        isLive = Self.isOnlyCopy()
         let first = CA.defaultOutputDevice
         settings = SavedState.load(from: .standard, currentOutput: CA.getString(first, kAudioDevicePropertyDeviceUID) ?? "")
         Log.info("launch v\(Bundle.main.infoDictionary?["CFBundleShortVersionString"] ?? "?") live=\(isLive) eq=\(settings.enabled) " +
@@ -89,8 +88,19 @@ final class Store: ObservableObject {
         NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { [weak self] _ in
             Task { @MainActor in self?.recover("woke from sleep") }
         }
+        NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.willSleepNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.sleepAskedAt = ProcessInfo.processInfo.systemUptime }
+        }
+        // Another user's session had the output.
+        NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.sessionDidBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
+            Task { @MainActor in self?.recover("user switched back") }
+        }
+        // A new process of a muted app is heard until it is tapped.
+        CA.listen(AudioObjectID(kAudioObjectSystemObject), kAudioHardwarePropertyProcessObjectList) { [weak self] in
+            MainActor.assumeIsolated { self?.tickSoon() }
+        }
         CA.listen(AudioObjectID(kAudioObjectSystemObject), kAudioHardwarePropertyServiceRestarted) { [weak self] in
-            Task { @MainActor in self?.recover("coreaudiod restarted") }
+            Task { @MainActor in self?.recover("coreaudiod restarted", isLost: true) }
         }
         hotkeys.onKey = { [weak self] in self?.perform($0, pressed: $1) }
         registerShortcuts()
@@ -104,9 +114,25 @@ final class Store: ObservableObject {
                 }
             }
         }
-        timer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
-            Task { @MainActor in self?.tick() }
+        // In every mode, so an open file dialog or menu doesn't stop it.
+        let timer = Timer(timeInterval: 1, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.tick() }
         }
+        RunLoop.main.add(timer, forMode: .common)
+        self.timer = timer
+        // macOS slows down an app without windows, and with it the checks that keep the sound going.
+        if isLive { activity = ProcessInfo.processInfo.beginActivity(options: .userInitiatedAllowingIdleSystemSleep, reason: "Processing audio") }
+    }
+    private var activity: NSObjectProtocol?
+
+    /// A lock that macOS drops with the process, however it ends. Two copies opened at once can't both stand back.
+    private static func isOnlyCopy() -> Bool {
+        let others = NSRunningApplication.runningApplications(withBundleIdentifier: Bundle.main.bundleIdentifier ?? "").filter { $0.processIdentifier != getpid() }
+        let file = open(Watchdog.folder.appendingPathComponent("lock").path, O_CREAT | O_RDWR | O_CLOEXEC, 0o644)
+        guard file >= 0 else { return others.isEmpty }
+        guard flock(file, LOCK_EX | LOCK_NB) == 0 else { close(file); return false }
+        // Copies from before the lock.
+        return !others.contains { $0.executableURL?.lastPathComponent == "Tonal" }
     }
 
     #if DEBUG
@@ -136,10 +162,12 @@ final class Store: ObservableObject {
         followOutput()
     }
 
-    private func recover(_ reason: String) {
+    /// - Parameter isLost: coreaudiod is gone, and the route with it.
+    private func recover(_ reason: String, isLost: Bool = false) {
         Log.info("\(reason); rebuilding the route")
-        routeFailures = 0
-        retryAt = .distantPast
+        resetRetry()
+        isRouteSuspect = true
+        if isLost { isRouteLost = true }
         followOutput()
         rebuild()
     }
@@ -153,11 +181,19 @@ final class Store: ObservableObject {
         pausedTest = nil
         output = device
         outputUID = uid
+        resetRetry()
+        outputListeners.forEach { $0() }
+        outputListeners = [(kAudioDevicePropertyNominalSampleRate, kAudioObjectPropertyScopeGlobal), (kAudioDevicePropertyDeviceIsAlive, kAudioObjectPropertyScopeGlobal),
+                           (kAudioDevicePropertyStreamConfiguration, kAudioObjectPropertyScopeOutput)].map { selector, scope in
+            CA.listen(device, selector, scope: scope) { [weak self] in MainActor.assumeIsolated { self?.tickSoon() } }
+        }
         outputName = CA.getString(device, kAudioObjectPropertyName) ?? "Output"
         let p = profile
         Log.info("output '\(outputName)': tone='\(p.tone.name)' correction='\(p.correction?.name ?? "-")' personal=\(p.personal != nil) volume=\(p.volume)")
         rebuild()
     }
+
+    private var outputListeners: [() -> Void] = []
 
     private var masterSettings: MasterSettings {
         let p = profile
@@ -273,6 +309,8 @@ final class Store: ObservableObject {
 
     private func registerShortcuts() {
         guard isLive else { return }
+        // A held key that is taken away never reports its release.
+        if listening == .original { listening = .normal }
         takenShortcuts = hotkeys.register(recordingShortcut ? [:] : settings.shortcuts)
     }
 
@@ -324,7 +362,7 @@ final class Store: ObservableObject {
     func panelClosed() {
         if case .tasting = listening { pausedTest = listening }
         listening = .normal
-        if !faulted, !rebuilding { error = engine.lastError }
+        if !rebuilding { error = standingProblem }
     }
 
     func setLaunchAtLogin(_ on: Bool) {
@@ -389,12 +427,25 @@ final class Store: ObservableObject {
         rebuild()
     }
 
+    /// Tries an output again after giving up on it.
+    func retryRoute() { recover("user asked to try again") }
+
+    /// Something failed and Otho isn't in the sound.
+    var isAside: Bool { needsPermission || faulted || retry.gaveUp }
+    private var standingProblem: Problem? { faulted ? .faulted : retry.gaveUp ? .unusableOutput : engine.lastError }
+
     /// Core Audio calls in `engine.start` block on coreaudiod, sometimes for many seconds; they run on their own
     /// queue so the UI never freezes. While a rebuild is in flight the main thread doesn't touch the engine.
     private let engineQueue = DispatchQueue(label: "tonal.engine", qos: .userInitiated)
     private var rebuilding = false
     private var rebuildPending = false
-    private var routeStartedAt = Date.distantPast
+    /// Times that stand still while the Mac sleeps, as the audio thread's do.
+    private var routeStartedAt: TimeInterval = 0
+    private var uptime: TimeInterval { ProcessInfo.processInfo.systemUptime }
+    /// What the next rebuild must know about the route it replaces.
+    private var isRouteSuspect = false
+    private var isRouteLost = false
+    private var sleepAskedAt = -TimeInterval.infinity
 
     private func rebuild() {
         guard isLive, !needsPermission else { return }
@@ -403,21 +454,32 @@ final class Store: ObservableObject {
         let engine = engine
         let wanted = tapGroups.sorted { $0.key < $1.key }
         let config = RouteConfig(output: output, apps: wanted.map { .init(key: $0.key, processes: $0.value, settings: stripSettings($0.key)) },
-                                 master: masterSettings)
+                                 master: masterSettings, loudness: Sound.loudness(profile, enabled: settings.enabled), replacesDead: isRouteSuspect)
+        let isLost = isRouteLost
+        isRouteSuspect = false
+        isRouteLost = false
         let began = Date()
         engineQueue.async { [weak self] in
+            if isLost { engine.forget() }
             engine.start(config)
             DispatchQueue.main.async { [weak self] in
                 guard let self else { return }
                 rebuilding = false
-                routeStartedAt = Date()
+                routeStartedAt = uptime
                 signalLogged = false
                 let ms = Int(Date().timeIntervalSince(began) * 1000)
                 if ms > 1000 { Log.warn("engine start took \(ms) ms (coreaudiod slow)") }
-                if engine.isRunning { Watchdog.undoMute() } else { scheduleRetry() }
+                if engine.keptOldRoute {
+                    swapRetry.failed()
+                    retryAt = Date().addingTimeInterval(swapRetry.delay)
+                } else if engine.isRunning {
+                    swapRetry = RouteRetry()
+                    faulted = false
+                    Watchdog.liftMute()
+                } else { scheduleRetry() }
                 liveDSP = engine.isRunning ? engine.dsp : nil
                 push()  // whatever changed while the route was being built
-                error = engine.lastError
+                error = standingProblem
                 if rebuildPending { rebuildPending = false; rebuild() }
             }
         }
@@ -431,21 +493,33 @@ final class Store: ObservableObject {
         followOutput()  // in case the change notification was missed
         guard !rebuilding else { return }
         checkPermission()
-        guard !needsPermission else { return }
+        guard !needsPermission, !rebuilding else { return }
         logDiagnostics()
-        guard !faulted, !rebuilding else { return }
+        guard !faulted, !rebuilding, Date() >= retryAt else { return }
+        let signature = tapGroups.mapValues(Set.init)
+        defer { pendingSignature = signature }
         if !engine.isRunning {
-            guard Date() >= retryAt else { return }
-            Log.warn("engine not running; rebuilding (attempt \(routeFailures + 1))")
+            guard !retry.gaveUp else { return }
+            Log.warn("engine not running; rebuilding (attempt \(retry.failures + 1))")
             rebuild()
         } else if let reason = engine.rebuildReason(groups: tapGroups) {
             // An app launch spawns its audio processes over a few seconds; wait until the set holds still for a
             // tick so one launch costs one rebuild (each rebuild is a ~0.3 s gap), not one per process.
-            let signature = tapGroups.mapValues(Set.init)
-            defer { pendingSignature = signature }
             guard signature == pendingSignature else { return }
             Log.info("rebuilding: \(reason)")
             rebuild()
+        }
+    }
+
+    private var isTickDue = false
+
+    /// A check ahead of the timer. macOS sends several changes at a time; they share one.
+    private func tickSoon() {
+        guard isLive, !isTickDue else { return }
+        isTickDue = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { [weak self] in
+            self?.isTickDue = false
+            self?.tick()
         }
     }
 
@@ -455,7 +529,7 @@ final class Store: ObservableObject {
         guard missing != needsPermission else { return }
         needsPermission = missing
         Log.info("audio permission \(missing ? "missing; apps play directly" : "granted")")
-        missing ? onEngine { $0.stop() } : recover("permission granted")
+        missing ? onEngine { Watchdog.liftMute(); $0.stop() } : recover("permission granted")
     }
 
     /// Runs a change to the route that isn't a rebuild.
@@ -466,7 +540,7 @@ final class Store: ObservableObject {
             DispatchQueue.main.async { [weak self] in
                 guard let self else { return }
                 rebuilding = false
-                routeStartedAt = Date()
+                routeStartedAt = uptime
                 liveDSP = engine.isRunning ? engine.dsp : nil
                 push()
                 if rebuildPending { rebuildPending = false; rebuild() }
@@ -475,34 +549,41 @@ final class Store: ObservableObject {
     }
 
     /// Last moment an app was playing.
-    private var playedAt = Date()
+    private var playedAt = ProcessInfo.processInfo.systemUptime
     /// Last moment no app was playing.
-    private var restedAt = Date.distantPast
+    private var restedAt: TimeInterval = 0
     private var signalLogged = false
     private var recentFaults: [Date] = []
     private var pendingSignature: [String: Set<AudioObjectID>] = [:]
     /// Routes that failed to start or never delivered audio, in a row; reset by the first healthy second.
-    private var routeFailures = 0
+    @Published private(set) var retry = RouteRetry()
+    /// Swaps that failed while the route before them played on.
+    private var swapRetry = RouteRetry()
     private var retryAt = Date.distantPast
 
-    /// Wait before the next attempt: 2, 4, 8, 16, then 30 s. Right after login coreaudiod can take ~90 s before a
-    /// new route's IOProc fires; retrying every tick never gives it the chance and keeps the audio cutting out.
-    nonisolated static func retryDelay(failures: Int) -> TimeInterval {
-        min(2 * pow(2, Double(max(failures - 1, 0))), 30)
+    private func resetRetry() {
+        if retry.failures > 0 { retry = RouteRetry() }
+        swapRetry = RouteRetry()
+        retryAt = .distantPast
     }
 
     private func scheduleRetry() {
-        routeFailures += 1
-        let delay = Self.retryDelay(failures: routeFailures)
-        retryAt = Date().addingTimeInterval(delay)
-        Log.warn("route down; apps play directly, retrying in \(Int(delay)) s")
+        retry.failed()
+        retryAt = Date().addingTimeInterval(retry.delay)
+        if retry.gaveUp {
+            Log.error("route failed \(retry.failures) times on '\(outputName)'; apps play directly until the output changes")
+            error = standingProblem
+        } else {
+            Log.warn("route down; apps play directly, retrying in \(Int(retry.delay)) s")
+        }
     }
 
     /// Fails open: a route whose IOProc never runs still mutes every tapped app, so it is torn down and apps play
     /// to the device directly (without EQ) until the retry lands.
     private func dropStalledRoute() {
         scheduleRetry()
-        onEngine { $0.stop() }
+        let loudness = Sound.loudness(profile, enabled: settings.enabled)
+        onEngine { $0.stepAside(loudness: loudness) }
     }
 
     /// Reads the audio thread's counters once a second, logs anything abnormal, latches faults.
@@ -510,21 +591,37 @@ final class Store: ObservableObject {
         let d = engine.dsp
         let callbacks = d.callbacks, nans = d.nanEvents, limited = d.limitedSamples, short = d.shortBuffers
         d.callbacks = 0; d.nanEvents = 0; d.limitedSamples = 0; d.shortBuffers = 0
+        let dropped = d.droppedBlocks
+        d.droppedBlocks = 0
         // A route can start without its IOProc ever firing (seen after coreaudiod stalls): that is silence too.
         // While no app plays, Core Audio doesn't run the route at all; that is rest, not a stall.
-        if engine.hears(apps.flatMap(\.processes)) { playedAt = Date() } else { restedAt = Date() }
-        if callbacks > 0, Date().timeIntervalSince(playedAt) > 10 {
+        if engine.hears(apps.flatMap(\.processes)) { playedAt = uptime } else { restedAt = uptime }
+        if callbacks > 0, uptime - playedAt > 10 {
             Log.info("nothing has played for 10 s; the route waits for sound")
             onEngine { $0.rest() }
             return
         }
-        if engine.isRunning && callbacks == 0 && Date().timeIntervalSince(max(routeStartedAt, restedAt)) > 2 {
-            Log.warn("audio thread stalled: 0 callbacks in the last second")
+        // Judged by when the audio thread last ran, so a pause of this thread doesn't count against it. On the way to
+        // sleep Core Audio stops it, and waking makes a new route.
+        let quiet = uptime - max(d.lastCallback, routeStartedAt, restedAt)
+        if engine.isRunning, quiet > 2, uptime - sleepAskedAt > 30 {
+            Log.warn("audio thread stalled: no callback for \(String(format: "%.1f", quiet)) s")
             dropStalledRoute()
             return
         }
         if d.heardSignal, !signalLogged { Log.info("signal reaches the output"); signalLogged = true }
-        if callbacks > 0 { routeFailures = 0 }
+        if engine.isRunning, callbacks > 0 {
+            if retry.failures > 0 { retry = RouteRetry() }
+            Watchdog.raiseOutput()
+        }
+        if dropped > 0 { Log.warn("left out \(dropped) blocks of an app that sent broken audio") }
+        if faulted, let last = recentFaults.last, Date().timeIntervalSince(last) > 10 {
+            Log.info("trying again after a fault")
+            faulted = false
+            error = standingProblem
+            d.requestRestart()
+            return
+        }
         if limited > 0 { Log.info("limiter turned down \(limited) samples") }
         if short > 0 { Log.warn("\(short) tap buffers shorter than the output buffer (drift or underrun)") }
         if nans > 0 || (d.faulted && !faulted) {
@@ -538,14 +635,17 @@ final class Store: ObservableObject {
                 return
             }
             faulted = true
-            error = "Audio stopped after repeated glitches. Restart to resume."
+            error = standingProblem
             Log.error("FAULT: \(nans) non-finite samples, \(recentFaults.count) glitches in a minute; output latched silent until restart")
         }
     }
 
     private func refreshOutputs() {
         let found = CA.outputDevices.map { OutputDevice(id: $0, name: CA.getString($0, kAudioObjectPropertyName) ?? "Output") }
-        if found != outputs { outputs = found }
+        guard found != outputs else { return }
+        outputs = found
+        // What came or went may be what kept the output from playing.
+        if retry.gaveUp { recover("outputs changed") }
     }
 
     private func refreshApps() {
@@ -631,8 +731,10 @@ final class Store: ObservableObject {
         Log.info("quit requested")
         save()
         if isLive { Watchdog.markCleanExit() }
-        engineQueue.sync { engine.stop() }
-        Log.info("stopped; goodbye")
+        // coreaudiod can hold the queue for over a minute. Ending without it is safe: macOS removes the taps.
+        let done = DispatchSemaphore(value: 0)
+        engineQueue.async { [engine] in engine.stop(); done.signal() }
+        Log.info(done.wait(timeout: .now() + 2) == .success ? "stopped; goodbye" : "coreaudiod is busy; quitting without it")
         Log.flush()
     }
 }

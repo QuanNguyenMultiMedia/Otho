@@ -65,9 +65,15 @@ enum CA {
         guard AudioObjectGetPropertyData(device, &addr, 0, nil, &size, &value) == noErr,
               let all = value?.takeRetainedValue() as? [String: Any],
               let devices = all[kAudioAggregateDeviceSubDeviceListKey] as? [[String: Any]],
-              let first = devices.first?[kAudioSubDeviceUIDKey] as? String else { return nil }
-        let main = all[kAudioAggregateDeviceMainSubDeviceKey] as? String
-        return (main.flatMap { $0.isEmpty ? nil : $0 } ?? first, devices, (all[kAudioAggregateDeviceIsStackedKey] as? Int ?? 0) != 0)
+              !devices.isEmpty else { return nil }
+        // An unplugged member stays in the list, and a route that waits for it never plays.
+        func uid(_ d: [String: Any]) -> String? { d[kAudioSubDeviceUIDKey] as? String }
+        let active = Set(getArray(device, kAudioAggregateDevicePropertyActiveSubDeviceList).compactMap { getString($0, kAudioDevicePropertyDeviceUID) })
+        let present = devices.filter { uid($0).map(active.contains) ?? false }
+        let used = present.isEmpty ? devices : present
+        guard let first = used.first.flatMap(uid) else { return nil }
+        let main = (all[kAudioAggregateDeviceMainSubDeviceKey] as? String).flatMap { m in used.contains { uid($0) == m } ? m : nil }
+        return (main ?? first, used, (all[kAudioAggregateDeviceIsStackedKey] as? Int ?? 0) != 0)
     }
 
     /// The devices an aggregate or Multi-Output Device plays through; empty for any other device.
@@ -94,9 +100,14 @@ enum CA {
         return status == noErr && obj != kAudioObjectUnknown ? obj : nil
     }
 
-    static func listen(_ id: AudioObjectID, _ selector: AudioObjectPropertySelector, _ block: @escaping () -> Void) {
-        var addr = address(selector)
-        AudioObjectAddPropertyListenerBlock(id, &addr, DispatchQueue.main) { _, _ in block() }
+    /// Returns what ends it.
+    @discardableResult
+    static func listen(_ id: AudioObjectID, _ selector: AudioObjectPropertySelector,
+                       scope: AudioObjectPropertyScope = kAudioObjectPropertyScopeGlobal, _ block: @escaping () -> Void) -> () -> Void {
+        var addr = address(selector, scope)
+        let listener: AudioObjectPropertyListenerBlock = { _, _ in block() }
+        AudioObjectAddPropertyListenerBlock(id, &addr, DispatchQueue.main, listener)
+        return { AudioObjectRemovePropertyListenerBlock(id, &addr, DispatchQueue.main, listener) }
     }
 }
 

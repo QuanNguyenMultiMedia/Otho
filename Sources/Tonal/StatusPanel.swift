@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 import SwiftUI
 
 /// The menu bar icon and the panel under it. SwiftUI's `MenuBarExtra` answers only to the mouse: VoiceOver, and opening
@@ -9,6 +10,7 @@ final class StatusPanel: NSObject, NSWindowDelegate {
     private let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
     private var panel: Panel?
     private var clicks: Any?
+    private var standing: AnyCancellable?
 
     final class Panel: NSPanel {
         override var canBecomeKey: Bool { true }
@@ -29,6 +31,17 @@ final class StatusPanel: NSObject, NSWindowDelegate {
         button.target = self
         button.action = #selector(toggle)
         button.sendAction(on: .leftMouseDown)
+        // Told before the change, so it is read a moment later.
+        standing = store.objectWillChange.receive(on: DispatchQueue.main).sink { [weak self] in self?.showStanding() }
+        showStanding()
+    }
+
+    /// Greyed while Otho isn't in the sound because something failed.
+    private func showStanding() {
+        guard let button = item.button, button.appearsDisabled != store.isAside else { return }
+        button.appearsDisabled = store.isAside
+        button.toolTip = store.isAside ? "Otho isn't running your sound" : nil
+        button.setAccessibilityHelp(button.toolTip)
     }
 
     /// The head in one ink, its lines cut out and heavier than the logo's to hold at this size.

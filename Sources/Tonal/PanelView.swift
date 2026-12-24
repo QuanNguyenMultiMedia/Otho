@@ -64,6 +64,7 @@ struct PanelView: View {
         if let error = store.error {
             notice(error.text, color: .alarm) {
                 if store.faulted { Button("Restart", action: store.restartAudio) }
+                if error == .unusableOutput { Button("Try again", action: store.retryRoute) }
                 if let page = error.page { Button("Open Settings", action: page.open) }
             }
         }

@@ -12,6 +12,9 @@ struct Problem: Equatable, ExpressibleByStringInterpolation {
     }
 
     init(stringLiteral text: String) { self.init(text) }
+
+    static let faulted: Problem = "The sound broke up, so Otho stopped it. It will try again in 10 seconds."
+    static let unusableOutput: Problem = "Otho can't play through this output. Your apps play without it."
 }
 
 /// The pages of System Settings where Otho can be allowed something.

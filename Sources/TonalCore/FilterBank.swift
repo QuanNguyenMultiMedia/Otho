@@ -112,6 +112,9 @@ final class FilterBank {
     }
 
     @inline(__always)
+    private static func audible(_ v: Double) -> Double { abs(v) < 1e-30 ? 0 : v }
+
+    @inline(__always)
     private func run(_ band: Int, _ x: UnsafeMutablePointer<Float>, _ n: Int) {
         let c = current + band * 10, s = state + band * 4
         let b0 = c[0], b1 = c[1], b2 = c[2], a1 = c[3], a2 = c[4]
@@ -125,6 +128,7 @@ final class FilterBank {
             r1 = rb1 * r - ra1 * yr + r2; r2 = rb2 * r - ra2 * yr
             x[2 * i] = Float(yl); x[2 * i + 1] = Float(yr)
         }
-        s[0] = l1; s[1] = l2; s[2] = r1; s[3] = r2
+        // What rings on after the sound stops ends here: numbers this small slow Intel processors down a lot.
+        s[0] = Self.audible(l1); s[1] = Self.audible(l2); s[2] = Self.audible(r1); s[3] = Self.audible(r2)
     }
 }

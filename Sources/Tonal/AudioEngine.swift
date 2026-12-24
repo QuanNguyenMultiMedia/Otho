@@ -13,6 +13,10 @@ struct RouteConfig {
     let output: AudioObjectID
     let apps: [App]
     let master: MasterSettings
+    /// How loud this plays next to the untouched sound.
+    let loudness: Double
+    /// The running route may be dead, as after sleep: never keep it when the new one fails.
+    let replacesDead: Bool
 }
 
 /// Routes all system audio through Tonal using Core Audio process taps (macOS 14.4+, no driver).
@@ -60,7 +64,8 @@ final class AudioEngine: @unchecked Sendable {
     }
 
     private var tappedGroups: [String: Set<AudioObjectID>] = [:]
-    private let ioQueue = DispatchQueue(label: "tonal.io", qos: .userInteractive)
+    /// The last start failed, but the route before it plays on.
+    private(set) var keptOldRoute = false
 
     var onRebuild: (() -> Void)?
 
@@ -69,21 +74,29 @@ final class AudioEngine: @unchecked Sendable {
     /// ~300 ms coreaudiod takes to build a route.
     func start(_ config: RouteConfig) {
         let old = route
-        func fail(_ message: Problem, _ new: Route) {
-            lastError = message
-            new.teardown()
-            stop()
-        }
         let output = config.output
+        keptOldRoute = false
+        // From here a crash would leave every app at full level.
+        Watchdog.guardOutput(true)
+        func fail(_ message: Problem, _ new: Route) {
+            new.teardown()
+            if old != nil, output == currentOutput, !config.replacesDead {
+                Log.warn("engine: new route failed (\(message.text)); the old one plays on")
+                keptOldRoute = true
+                return
+            }
+            lastError = message
+            stepAside(loudness: config.loudness)
+        }
         guard output != kAudioObjectUnknown, let outputUID = CA.getString(output, kAudioDevicePropertyDeviceUID) else {
             lastError = "No output device"
             stop()
             return
         }
-        let me = CA.processObject(for: getpid())
+        // Without it the tap would hear Otho's own output, and the sound would howl.
+        guard let me = CA.processObject(for: getpid()) else { fail("Could not start audio", Route()); return }
         let apps = Array(config.apps.filter { !$0.processes.isEmpty }.prefix(Self.maxAppTaps))
-        var excluded = apps.flatMap(\.processes)
-        if let me { excluded.append(me) }
+        var excluded = apps.flatMap(\.processes) + [me]
         // Tonal processes what plays on the default output only. A process playing to another device is left alone:
         // that includes eqMac/Loopback-style apps replaying our own output to the real device, which would feed back.
         let elsewhereNow = Self.processesPlayingElsewhere(than: output)
@@ -99,7 +112,8 @@ final class AudioEngine: @unchecked Sendable {
             var tap = AudioObjectID(kAudioObjectUnknown)
             let status = AudioHardwareCreateProcessTap(desc, &tap)
             guard status == noErr else {
-                fail(Problem("Audio capture is off. Allow Otho under Screen & System Audio Recording. (\(status))", page: .systemAudio), new)
+                fail(CapturePermission.status == .granted ? "Could not capture the sound of your apps (\(status))."
+                     : Problem("Audio capture is off. Allow Otho under Screen & System Audio Recording. (\(status))", page: .systemAudio), new)
                 return false
             }
             new.taps.append(tap)
@@ -133,7 +147,8 @@ final class AudioEngine: @unchecked Sendable {
             fail("Could not create the output route", new); return
         }
         new.aggregate = agg
-        let rate = CA.get(agg, kAudioDevicePropertyNominalSampleRate, default: Float64(48000))
+        let reported = CA.get(agg, kAudioDevicePropertyNominalSampleRate, default: Float64(48000))
+        let rate = reported > 0 ? reported : 48000
         // EQ is in place before the first sample, so the new route is never heard unfiltered.
         let dsp = DSP(sampleRate: rate, strips: tapUUIDs.count)
         dsp.set(config.master)
@@ -148,7 +163,8 @@ final class AudioEngine: @unchecked Sendable {
 
         let tapCount = tapUUIDs.count
         var proc: AudioDeviceIOProcID?
-        let status = AudioDeviceCreateIOProcIDWithBlock(&proc, agg, ioQueue) { _, input, _, output, _ in
+        // No queue: the block runs on Core Audio's own real-time thread.
+        let status = AudioDeviceCreateIOProcIDWithBlock(&proc, agg, nil) { _, input, _, output, _ in
             Self.render(dsp: dsp, map: map, tapCount: tapCount, input: input, output: output)
         }
         guard status == noErr, let proc else { fail("Could not open the output route", new); return }
@@ -172,7 +188,10 @@ final class AudioEngine: @unchecked Sendable {
         let outName = CA.getString(output, kAudioObjectPropertyName) ?? outputUID
         Log.info("engine \(old == nil ? "started" : "swapped"): output='\(outName)' sampleRate=\(rate) taps=\(tapCount) " +
                  "ownTaps=\(tapKeys) excludedProcs=\(excluded.count)")
-        CA.listen(agg, kAudioDeviceProcessorOverload) { Log.warn("engine: IO overload on aggregate (audio thread missed a deadline)") }
+        CA.listen(agg, kAudioDeviceProcessorOverload) {
+            Log.warn("engine: IO overload on aggregate (audio thread missed a deadline); slowest render \(String(format: "%.2f", dsp.slowestRender * 1000)) ms")
+            dsp.slowestRender = 0
+        }
         onRebuild?()
     }
 
@@ -205,7 +224,7 @@ final class AudioEngine: @unchecked Sendable {
         if output != currentOutput { return "output device changed" }
         // The device switched rate (e.g. another app set 44.1 kHz): filters and ramps must be recomputed.
         let rate = CA.get(aggregate, kAudioDevicePropertyNominalSampleRate, default: Float64(0))
-        if rate != sampleRate { return "sample rate \(sampleRate) → \(rate)" }
+        if rate > 0, rate != sampleRate { return "sample rate \(sampleRate) → \(rate)" }
         let wanted = groups.filter { !$0.value.isEmpty }
         // Only an app that needs a tap and has none matters; one that quit or went back to defaults keeps a
         // harmless tap until the next rebuild.
@@ -237,8 +256,24 @@ final class AudioEngine: @unchecked Sendable {
         for (i, key) in tapKeys.enumerated() { dsp.set(app(key), strip: i + 1) }
     }
 
+    /// Stops because something failed. Apps then play to the device at their own level, so when Otho was playing them
+    /// quieter, the output is turned down first.
+    func stepAside(loudness: Double) {
+        let wasMuted = Watchdog.liftMute()
+        if route != nil || wasMuted { Watchdog.lowerOutput(to: loudness) }
+        stop()
+    }
+
+    /// Forgets a route whose taps and devices went with coreaudiod. Its ids may already belong to something else.
+    func forget() {
+        route = nil
+        tappedGroups = [:]
+        tapKeys = []
+    }
+
     /// Steps aside entirely: apps play to the device directly.
     func stop() {
+        defer { Watchdog.guardOutput(false) }
         guard let route else { return }
         Log.info("engine stopping: fading out (level=\(route.dsp?.level ?? 0))")
         route.teardown()
@@ -276,7 +311,9 @@ final class AudioEngine: @unchecked Sendable {
             let channels = Int(buf.mNumberChannels)
             defer { first += channels }
             guard channels > 0, let out = buf.mData?.assumingMemoryBound(to: Float.self) else { continue }
-            map.write(s, frames: min(frames, Int(buf.mDataByteSize) / (4 * channels)), to: out, channels: channels, first: first, total: total)
+            let room = Int(buf.mDataByteSize) / (4 * channels), n = min(frames, room)
+            map.write(s, frames: n, to: out, channels: channels, first: first, total: total)
+            if n < room { (out + n * channels).update(repeating: 0, count: (room - n) * channels) }
         }
     }
 }
