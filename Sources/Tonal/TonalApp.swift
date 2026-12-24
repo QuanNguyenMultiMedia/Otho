@@ -16,7 +16,7 @@ struct TonalApp: App {
 
     var body: some Scene {
         MenuBarExtra {
-            PanelView().environmentObject(delegate.store)
+            PanelFrame { PanelView() }.environmentObject(delegate.store)
         } label: {
             Image(systemName: "slider.vertical.3")
         }

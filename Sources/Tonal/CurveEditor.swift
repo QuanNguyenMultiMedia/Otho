@@ -13,12 +13,21 @@ struct CurveEditor: View {
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var analyzer = SpectrumAnalyzer()
-    /// Held while dragging, so the scale doesn't run away from the pointer.
-    @State private var dragRange: Double?
+    @State private var drag: Drag?
+
+    /// Taken at mouse down. The scale is held so it doesn't run away from the pointer; travel is measured on the screen
+    /// because selecting a band resizes the window, which shifts the gesture's own coordinates.
+    private struct Drag {
+        let range: Double
+        let handle: CGPoint
+        let pointer: CGPoint
+    }
+
+    private var pointer: CGPoint? { NSApp.currentEvent?.cgEvent?.location }
 
     private let minF = 20.0, maxF = 20000.0
     private var range: Double {
-        if let dragRange { return dragRange }
+        if let drag { return drag.range }
         let peak = (tone.bands + foundation).map { band in
             [Channel.left, .right].map { ear in
                 max(abs(Curve.response(Curve.heard(notchless(tone.bands), in: ear), at: band.frequency)),
@@ -60,20 +69,23 @@ struct CurveEditor: View {
     private func handle(_ band: Band, _ size: CGSize, _ range: Double) -> some View {
         let isSel = band.id == selected
         let level = tone.bands.firstIndex { $0.id == band.id }.map { Curve.level(band: $0, in: tone.bands) } ?? 0
+        let center = CGPoint(x: x(band.frequency, size.width), y: y(level, size.height, range))
         return Circle()
-            .fill(isSel ? Color.accentColor : Color.primary)
+            .fill(isSel ? Color.mark : Color.primary)
             .overlay(Circle().strokeBorder(Color(nsColor: .windowBackgroundColor), lineWidth: 2))
             .frame(width: isSel ? 14 : 11, height: isSel ? 14 : 11)
             .contentShape(Circle().inset(by: -6))
-            .position(x: x(band.frequency, size.width), y: y(level, size.height, range))
+            .position(center)
             .gesture(DragGesture(minimumDistance: 0)
-                .onChanged { v in
+                .onChanged { _ in
                     selected = band.id
-                    if dragRange == nil { dragRange = range }
-                    guard hypot(v.translation.width, v.translation.height) > 1 else { return }
-                    move(band.id, to: f(v.location.x, size.width).rounded(), level: g(v.location.y, size.height, range))
+                    guard let pointer else { return }
+                    guard let drag else { drag = Drag(range: range, handle: center, pointer: pointer); return }
+                    let dx = pointer.x - drag.pointer.x, dy = pointer.y - drag.pointer.y
+                    guard hypot(dx, dy) > 1 else { return }
+                    move(band.id, to: f(drag.handle.x + dx, size.width).rounded(), level: g(drag.handle.y + dy, size.height, drag.range))
                 }
-                .onEnded { _ in dragRange = nil })
+                .onEnded { _ in drag = nil })
             .accessibilityElement()
             .accessibilityLabel(Text("\(band.frequency, format: .number.precision(.fractionLength(0))) Hz"))
             .accessibilityValue(Text("\(level, format: .number.precision(.fractionLength(1))) dB"))
@@ -168,8 +180,8 @@ struct CurveEditor: View {
             var fill = line
             fill.addLine(to: CGPoint(x: size.width, y: size.height / 2))
             fill.addLine(to: CGPoint(x: 0, y: size.height / 2))
-            ctx.fill(fill, with: .color(.accentColor.opacity(0.18 / Double(ears.count))))
-            ctx.stroke(line, with: .color(.accentColor), style: StrokeStyle(lineWidth: 2, lineJoin: .round, dash: ear == .right ? [5, 4] : []))
+            ctx.fill(fill, with: .color(.mark.opacity(0.18 / Double(ears.count))))
+            ctx.stroke(line, with: .color(.mark), style: StrokeStyle(lineWidth: 2, lineJoin: .round, dash: ear == .right ? [5, 4] : []))
         }
         if ears.count == 2 { drawEarNames(ctx, size, range) }
     }
@@ -184,7 +196,7 @@ struct CurveEditor: View {
         }
         guard let (px, ys) = points.max(by: { abs($0.1[0] - $0.1[1]) < abs($1.1[0] - $1.1[1]) }), abs(ys[0] - ys[1]) > 2 else { return }
         for (name, mine, other) in [("L", ys[0], ys[1]), ("R", ys[1], ys[0])] {
-            let text = ctx.resolve(Text(name).font(.system(size: 10, weight: .semibold)).foregroundColor(.accentColor))
+            let text = ctx.resolve(Text(name).font(.system(size: 10, weight: .semibold)).foregroundColor(.mark))
             let h = text.measure(in: size).height
             // Outside the pair, or inside when that would leave the plot.
             let above = mine < other ? mine > h + 10 : mine > size.height - h - 10
@@ -269,7 +281,7 @@ struct AddBandButton: View {
     var body: some View {
         if tone.bands.count < Preset.maxBands {
             Button {
-                let band = Band(kind: .peak, frequency: 1000, gain: 0, q: 1)
+                let band = Band(kind: .peak, frequency: Curve.openFrequency(among: tone.bands), gain: 0, q: 1)
                 var p = tone
                 p.bands.append(band)
                 onChange(p)

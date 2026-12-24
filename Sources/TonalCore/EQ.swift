@@ -184,6 +184,14 @@ public enum Curve {
         return band
     }
 
+    /// Where a new band has the most room: 1 kHz on an empty curve, else the middle of the widest gap.
+    public static func openFrequency(among bands: [Band]) -> Double {
+        guard !bands.isEmpty else { return 1000 }
+        let edges = [20] + bands.map { min(max($0.frequency, 20), 20000) }.sorted() + [20000]
+        let widest = zip(edges, edges.dropFirst()).max { $0.1 / $0.0 < $1.1 / $1.0 }!
+        return (widest.0 * widest.1).squareRoot().rounded()
+    }
+
     /// Attenuation that keeps the loudest point of either ear's curve at or below 0 dB.
     public static func preamp(_ bands: [Band]) -> Double {
         let ears: [Channel] = isSplit(bands) ? [.left, .right] : [.left]

@@ -51,7 +51,7 @@ struct AppRow: View {
                     .onTapGesture(count: 2) { store.setApp(app.key) { $0.volume = 1 } }
                 Button { store.expanded = isOpen ? nil : .app(app.key) } label: {
                     Image(systemName: isOpen ? "chevron.up" : "slider.vertical.3")
-                        .foregroundStyle(settings.tone != nil ? Color.accentColor : .secondary)
+                        .foregroundStyle(settings.tone != nil ? Color.mark : .secondary)
                         .frame(width: 20, height: 20).contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)

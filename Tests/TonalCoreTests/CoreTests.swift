@@ -109,6 +109,16 @@ final class CoreTests: XCTestCase {
         XCTAssertTrue(Preset.parseAutoEQ(p.parametricText, name: "X")!.sameSound(as: p), p.parametricText)
     }
 
+    func testNewBandsDoNotLandOnExistingOnes() {
+        XCTAssertEqual(Curve.openFrequency(among: []), 1000)
+        var bands = Preset.builtIn[0].bands
+        while bands.count < Preset.maxBands {
+            let f = Curve.openFrequency(among: bands)
+            XCTAssertFalse(bands.contains { abs(log2($0.frequency / f)) < 0.1 }, "\(f)")
+            bands.append(Band(kind: .peak, frequency: f, gain: 0, q: 1))
+        }
+    }
+
     func testVersions() {
         XCTAssertTrue(Version.isNewer("v1.10", than: "1.9"))
         XCTAssertTrue(Version.isNewer("v1.2.1", than: "1.2"))

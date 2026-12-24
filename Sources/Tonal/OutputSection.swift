@@ -18,7 +18,7 @@ struct OutputSection: View {
                     HStack {
                         Text(device.name).lineLimit(1)
                         Spacer()
-                        if device.id == store.output { Image(systemName: "checkmark").foregroundStyle(Color.accentColor) }
+                        if device.id == store.output { Image(systemName: "checkmark").foregroundStyle(Color.mark) }
                     }
                     .padding(.vertical, 4).contentShape(Rectangle())
                 }

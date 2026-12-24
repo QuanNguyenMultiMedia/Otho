@@ -76,9 +76,7 @@ struct HeadphoneSection: View {
             if query.isEmpty { query = store.outputName }
             focused = true
             await catalog.load()
-            if let list = catalog.catalog, query == store.outputName, list.search(query, limit: 1).isEmpty {
-                query = store.outputName.split(separator: " ").first.map(String.init).flatMap { list.search($0, limit: 1).isEmpty ? nil : $0 } ?? ""
-            }
+            if let list = catalog.catalog, query == store.outputName, list.search(query, limit: 1).isEmpty { query = "" }
         }
     }
 }
@@ -104,7 +102,12 @@ struct TastingView: View {
                 Button("Cancel") { store.listening = .normal }
                 Spacer()
                 Button("Same") { store.answer(nil) }
-                Button(side == .a ? "Prefer A" : "Prefer B") { store.answer(side) }.buttonStyle(.borderedProminent)
+                // Drawn here: the system's prominent style loses its label in this panel.
+                Button { store.answer(side) } label: {
+                    Text(side == .a ? "Prefer A" : "Prefer B").foregroundStyle(.white).padding(.horizontal, 10).padding(.vertical, 3)
+                        .background(RoundedRectangle(cornerRadius: 5).fill(Color.mark)).contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
             }
         }
         .padding(.vertical, 12)
@@ -113,7 +116,7 @@ struct TastingView: View {
     private func choice(_ name: String, _ s: TasteTest.Side) -> some View {
         Button { store.listening = .tasting(test, s) } label: {
             Text(name).font(.title3.weight(.medium)).foregroundStyle(side == s ? Color.white : Color.primary).frame(maxWidth: .infinity).padding(.vertical, 12)
-                .background(RoundedRectangle(cornerRadius: 8).fill(side == s ? Color.accentColor : Color.primary.opacity(0.07)))
+                .background(RoundedRectangle(cornerRadius: 8).fill(side == s ? Color.mark : Color.primary.opacity(0.07)))
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)

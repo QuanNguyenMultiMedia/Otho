@@ -6,6 +6,7 @@ struct PanelView: View {
     @State var selected: UUID?
     @State private var naming = false
     @State private var newName = ""
+    @FocusState private var nameFocused: Bool
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -98,6 +99,7 @@ struct PanelView: View {
         HStack(spacing: 8) {
             if naming {
                 TextField("Preset name", text: $newName).textFieldStyle(.roundedBorder).onSubmit(commitName)
+                    .focused($nameFocused).task { nameFocused = true }
                 Button("Save", action: commitName).disabled(newName.isEmpty)
                 Button("Cancel") { naming = false }
             } else {
@@ -138,7 +140,7 @@ struct CompareButton: View {
             .font(.caption)
             .foregroundStyle(isHeld ? Color.white : isEnabled ? Color.primary : Color.secondary)
             .padding(.horizontal, 8).padding(.vertical, 3)
-            .background(RoundedRectangle(cornerRadius: 5).fill(isHeld ? Color.accentColor : Color.primary.opacity(0.1)))
+            .background(RoundedRectangle(cornerRadius: 5).fill(isHeld ? Color.mark : Color.primary.opacity(0.1)))
             .contentShape(Rectangle())
             .gesture(DragGesture(minimumDistance: 0)
                 .onChanged { _ in if isEnabled { store.listening = .original } }
