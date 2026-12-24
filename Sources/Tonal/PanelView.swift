@@ -4,46 +4,28 @@ import TonalCore
 struct PanelView: View {
     @EnvironmentObject var store: Store
     @State var selected: UUID?
-    @State private var naming = false
-    @State private var newName = ""
-    @FocusState private var nameFocused: Bool
+    @State var naming = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            header
-            if store.expanded == .output {
-                OutputSection().padding(.top, 12).transition(.scale(scale: 0.96, anchor: .topLeading).combined(with: .opacity))
-            }
-            if let error = store.error {
-                HStack(alignment: .firstTextBaseline) {
-                    Text(error).font(.callout).foregroundStyle(.red).fixedSize(horizontal: false, vertical: true)
-                    if store.faulted { Spacer(); Button("Restart", action: store.restartAudio).controlSize(.small) }
-                }
-                .padding(.top, 12)
-            }
-            if store.needsPermission {
-                HStack(alignment: .firstTextBaseline) {
-                    Text("Tonal needs permission to record system audio.").font(.callout).fixedSize(horizontal: false, vertical: true)
-                    Spacer()
-                    Button("Open Settings") { NSWorkspace.shared.open(CapturePermission.settingsPage) }.controlSize(.small)
-                }
-                .padding(.top, 12)
-            }
+            notices
             if case .tasting(let test, let side) = store.listening {
-                TastingView(test: test, side: side).padding(.top, 24)
+                TastingView(test: test, side: side)
             } else {
-                equalizer
+                ToneEditor(tone: store.profile.tone, foundation: store.profile.foundation, live: store.liveDSP,
+                           isDimmed: !store.settings.enabled || store.listening != .normal, selected: $selected,
+                           onImport: { selected = nil; store.importPreset() }, naming: $naming) { store.profile.tone = $0 }
+                    .padding(.horizontal, Plate.glassInset)
+                controls.padding(.horizontal, Plate.inset).padding(.top, 18)
             }
-            Divider().padding(.vertical, 24)
-            AppsList()
-            Divider().padding(.top, 24).padding(.bottom, 12)
-            footer
-            if store.expanded == .shortcuts {
-                ShortcutsSection().padding(.top, 12).transition(.scale(scale: 0.96, anchor: .top).combined(with: .opacity))
-            }
+            SourceStrip().padding(.top, 20)
+            AppsList().padding(.horizontal, Plate.inset).padding(.top, 20)
+            Seam().padding(.top, 24)
+            footer.padding(.horizontal, Plate.inset).padding(.vertical, 14)
         }
-        .padding(16)
-        .frame(width: 380)
+        .padding(.top, Plate.glassInset)
+        .frame(width: Plate.width)
+        .font(.plate(13)).foregroundStyle(Color.ink)
         .animation(.easeOut(duration: 0.2), value: naming)
         .animation(.easeOut(duration: 0.2), value: store.expanded)
         .onChange(of: store.outputUID) { selected = nil; naming = false }
@@ -60,89 +42,61 @@ struct PanelView: View {
         .opacity(0).accessibilityHidden(true)
     }
 
-    private var header: some View {
-        HStack(spacing: 8) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text("Tonal").font(.headline)
-                Button { store.expanded = store.expanded == .output ? nil : .output } label: {
-                    HStack(spacing: 4) {
-                        Text(store.outputName).lineLimit(1)
-                        Image(systemName: store.expanded == .output ? "chevron.up" : "chevron.down").imageScale(.small)
-                    }
-                    .font(.caption).foregroundStyle(.secondary).contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Output: \(store.outputName)")
+    @ViewBuilder private var notices: some View {
+        if let error = store.error {
+            notice(error, color: .alarm) { if store.faulted { Button("Restart", action: store.restartAudio) } }
+        }
+        if store.needsPermission {
+            notice("Tonal needs permission to record system audio.", color: .ink) {
+                Button("Open Settings") { NSWorkspace.shared.open(CapturePermission.settingsPage) }
             }
-            Spacer()
-            Image(systemName: "speaker.wave.2").foregroundStyle(.secondary)
-            Slider(value: $store.profile.volume, in: 0...2).frame(width: 120).help("Master volume, up to 200%")
-                .accessibilityLabel("Master volume")
-            Text(store.profile.volume, format: .percent.precision(.fractionLength(0)))
-                .font(.caption.monospacedDigit()).foregroundStyle(.secondary).frame(width: 36, alignment: .trailing)
-                .onTapGesture(count: 2) { store.profile.volume = 1 }
         }
     }
 
-    private var equalizer: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: 8) {
-                Text("Equalizer").font(.subheadline.weight(.semibold))
-                Spacer()
+    private func notice(_ text: String, color: Color, @ViewBuilder action: () -> some View) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 16) {
+            Text(text).font(.plate(12, .medium)).foregroundStyle(color).fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 0)
+            action().buttonStyle(BarKeyStyle())
+        }
+        .padding(.horizontal, Plate.inset).padding(.top, 8).padding(.bottom, 14)
+    }
+
+    /// The keys and the volume knob.
+    private var controls: some View {
+        HStack(alignment: .bottom, spacing: 0) {
+            HStack(spacing: 20) {
+                Button("Equalizer") { store.settings.enabled.toggle() }
+                    .buttonStyle(RoundKeyStyle(name: "Equalizer", isOn: store.settings.enabled && store.listening == .normal))
+                    .accessibilityAddTraits(store.settings.enabled ? .isSelected : [])
                 CompareButton().disabled(!store.settings.enabled)
-                Toggle("Equalizer", isOn: $store.settings.enabled).toggleStyle(.switch).controlSize(.mini).labelsHidden()
+                Button("Save as preset") { naming = true }.buttonStyle(RoundKeyStyle(name: "Save")).disabled(naming)
             }
-            .padding(.top, 24)
-            ToneEditor(tone: store.profile.tone, foundation: store.profile.foundation, live: store.liveDSP, selected: $selected) {
-                store.profile.tone = $0
+            Spacer(minLength: 0)
+            VStack(alignment: .trailing, spacing: 6) {
+                Text(store.profile.volume, format: .percent.precision(.fractionLength(0))).font(.plate(26, .light))
+                    .onTapGesture(count: 2) { store.profile.volume = 1 }
+                Text("Volume").font(.plate(11))
             }
-            .opacity(store.settings.enabled && store.listening == .normal ? 1 : 0.35)
-            .padding(.top, 8)
-            presetRow.padding(.top, 12)
-            HeadphoneSection(catalog: store.catalog).padding(.top, 24)
-            HStack(spacing: 8) {
-                Text("Personal curve")
-                Spacer()
-                if store.profile.personal != nil { Button("Remove") { store.profile.personal = nil }.controlSize(.small) }
-                Button(store.profile.personal == nil ? "Tune" : "Tune again", action: store.startTasting)
-                    .disabled(!store.apps.contains(where: \.isPlaying))
-                    .controlSize(.small)
-            }
-            .padding(.top, store.expanded == .headphones ? 24 : 8)
+            .fixedSize().accessibilityHidden(true)
+            Knob(name: "Master volume", value: $store.profile.volume).padding(.leading, 14).help("Master volume, up to 200%")
         }
-    }
-
-    private var presetRow: some View {
-        HStack(spacing: 8) {
-            if naming {
-                TextField("Preset name", text: $newName).textFieldStyle(.roundedBorder).onSubmit(commitName)
-                    .focused($nameFocused).task { nameFocused = true }
-                Button("Save", action: commitName).disabled(newName.allSatisfy(\.isWhitespace))
-                Button("Cancel") { naming = false }
-            } else {
-                PresetMenu(tone: store.profile.tone, onImport: { selected = nil; store.importPreset() }) { store.profile.tone = $0; selected = nil }.frame(maxWidth: .infinity)
-                Button("Save as…") { newName = store.profile.tone.name; naming = true }
-                AddBandButton(tone: store.profile.tone, selected: $selected) { store.profile.tone = $0 }
-            }
-        }
-        .controlSize(.small)
-    }
-
-    private func commitName() {
-        guard !newName.allSatisfy(\.isWhitespace) else { return }
-        store.savePreset(as: newName)
-        naming = false
     }
 
     private var footer: some View {
-        HStack {
-            Toggle("Open at login", isOn: Binding(get: { store.launchAtLogin }, set: store.setLaunchAtLogin)).toggleStyle(.checkbox)
-            Spacer()
-            if let update = store.update { Link("Get \(update)", destination: UpdateCheck.page).font(.callout) }
-            Button(store.expanded == .shortcuts ? "Done" : "Shortcuts") { store.expanded = store.expanded == .shortcuts ? nil : .shortcuts }
-            Button("Quit") { NSApp.terminate(nil) }
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 20) {
+                Text("Tonal").font(.plate(15, .bold))
+                Spacer()
+                if let update = store.update { Link("Get \(update)", destination: UpdateCheck.page).foregroundStyle(Color.ink).underline() }
+                Button(store.expanded == .shortcuts ? "Done" : "Settings") { store.expanded = store.expanded == .shortcuts ? nil : .shortcuts }
+                Button("Quit") { NSApp.terminate(nil) }
+            }
+            .buttonStyle(PrintStyle()).font(.plate(12, .medium))
+            if store.expanded == .shortcuts {
+                ShortcutsSection().padding(.top, 20).padding(.bottom, 6).transition(.scale(scale: 0.96, anchor: .topTrailing).combined(with: .opacity))
+            }
         }
-        .controlSize(.small)
     }
 }
 
@@ -153,17 +107,77 @@ struct CompareButton: View {
     private var isHeld: Bool { store.listening == .original }
 
     var body: some View {
-        Text("Original")
-            .font(.caption)
-            .foregroundStyle(isHeld ? Color.white : isEnabled ? Color.primary : Color.secondary)
-            .padding(.horizontal, 8).padding(.vertical, 3)
-            .background(RoundedRectangle(cornerRadius: 5).fill(isHeld ? Color.mark : Color.primary.opacity(0.1)))
-            .contentShape(Rectangle())
+        RoundKey(name: "Original", isOn: isHeld, isPressed: isHeld)
+            .opacity(isEnabled ? 1 : 0.4)
             .gesture(DragGesture(minimumDistance: 0)
                 .onChanged { _ in if isEnabled { store.listening = .original } }
                 .onEnded { _ in store.listening = .normal })
             .help("Hold to hear the original")
+            .accessibilityElement(children: .combine)
             .accessibilityAddTraits(.isButton)
             .accessibilityAction { store.listening = isHeld ? .normal : .original }
+    }
+}
+
+/// What the sound goes to: the output, the headphones on it, and the ears. Each opens in place under the strip.
+struct SourceStrip: View {
+    @EnvironmentObject var store: Store
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Seam()
+            HStack(alignment: .top, spacing: 0) {
+                cell("Output", store.outputName, .output).frame(maxWidth: .infinity)
+                Seam(axis: .vertical)
+                cell("Headphones", store.profile.correction?.name ?? "None", .headphones).frame(maxWidth: .infinity)
+                Seam(axis: .vertical)
+                personal.fixedSize(horizontal: true, vertical: false)
+            }
+            .fixedSize(horizontal: false, vertical: true)
+            Seam()
+            if store.expanded == .output {
+                OutputSection().padding(.horizontal, Plate.inset).padding(.vertical, 18)
+                    .transition(.scale(scale: 0.96, anchor: .topLeading).combined(with: .opacity))
+                Seam()
+            }
+            if store.expanded == .headphones {
+                HeadphoneSection(catalog: store.catalog).padding(.horizontal, Plate.inset).padding(.vertical, 18)
+                    .transition(.scale(scale: 0.96, anchor: .top).combined(with: .opacity))
+                Seam()
+            }
+        }
+    }
+
+    private func cell(_ name: String, _ value: String, _ expansion: Expansion) -> some View {
+        let isOpen = store.expanded == expansion
+        return Button { store.expanded = isOpen ? nil : expansion } label: { face(name, value, chevron: isOpen ? "chevron.up" : "chevron.down") }
+            .buttonStyle(PrintStyle()).help(value).accessibilityLabel("\(name): \(value)")
+    }
+
+    @ViewBuilder private var personal: some View {
+        let canTune = store.apps.contains(where: \.isPlaying)
+        if store.profile.personal == nil {
+            Button(action: store.startTasting) { face("Personal curve", "Tune", chevron: nil) }
+                .buttonStyle(PrintStyle()).disabled(!canTune || store.listening != .normal).accessibilityLabel("Tune personal curve")
+        } else {
+            Menu {
+                Button("Tune again", action: store.startTasting).disabled(!canTune || store.listening != .normal)
+                Button("Remove") { store.profile.personal = nil }
+            } label: { face("Personal curve", "Tuned", chevron: "chevron.down") }
+                .menuStyle(.button).buttonStyle(PrintStyle()).menuIndicator(.hidden)
+        }
+    }
+
+    private func face(_ name: String, _ value: String, chevron: String?) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 4) {
+                Text(name).font(.plate(11)).foregroundStyle(Color.inkSoft)
+                Spacer(minLength: 0)
+                if let chevron { Image(systemName: chevron).font(.system(size: 8, weight: .bold)).foregroundStyle(Color.inkSoft).accessibilityHidden(true) }
+            }
+            Text(value).font(.plate(13, .medium)).foregroundStyle(Color.ink).lineLimit(1)
+                .minimumScaleFactor(0.85).truncationMode(name == "Headphones" ? .middle : .tail)
+        }
+        .padding(.vertical, 12).padding(.leading, name == "Output" ? Plate.inset : 12).padding(.trailing, name == "Personal curve" ? Plate.inset : 10)
     }
 }

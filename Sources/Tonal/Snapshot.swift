@@ -17,14 +17,12 @@ enum Snapshot {
             for dark in [true, false] {
                 let store = makeStore()
                 prepare(store)
-                let host = NSHostingView(rootView: PanelView(selected: name == "bands" ? store.profile.tone.bands.last?.id : nil).environmentObject(store).environment(\.controlActiveState, .key))
+                let host = NSHostingView(rootView: PanelView(selected: name == "bands" ? store.profile.tone.bands.last?.id : nil).environmentObject(store).environment(\.controlActiveState, .key).background(Color.faceplate))
                 host.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
                 let window = NSWindow(contentRect: .init(origin: .init(x: -5000, y: -5000), size: host.fittingSize),
                                       styleMask: .borderless, backing: .buffered, defer: false)
                 window.appearance = host.appearance
                 window.contentView = host
-                host.wantsLayer = true
-                host.layer?.backgroundColor = NSColor(white: dark ? 0.16 : 0.96, alpha: 1).cgColor
                 window.orderFrontRegardless()
                 RunLoop.main.run(until: Date().addingTimeInterval(0.5))
                 window.setContentSize(host.fittingSize)
@@ -77,7 +75,7 @@ enum Snapshot {
         let store = Store(fixture: settings, outputUID: "dac", outputName: "FiiO KA11", apps: [
             app("com.apple.FaceTime", "FaceTime", "/System/Applications/FaceTime.app", call: true),
             app("com.apple.Music", "Music", "/System/Applications/Music.app"),
-            app("com.apple.Safari", "Safari", "/Applications/Safari.app"),
+            app("com.apple.Safari", "Safari", "/System/Cryptexes/App/System/Applications/Safari.app"),
         ], outputs: [OutputDevice(id: 1, name: "FiiO KA11"), OutputDevice(id: 2, name: "Mac mini Speakers"), OutputDevice(id: 3, name: "Studio Display")])
         store.catalog.use(HeadphoneCatalog(markdown: ["AKG K371", "Apple AirPods Max", "Beyerdynamic DT 770 Pro (80 Ohm)",
                                                       "FiiO FT3 (350 Ohm)", "FiiO FH3", "Moondrop Aria", "Sennheiser HD 600", "Sennheiser HD 650"]

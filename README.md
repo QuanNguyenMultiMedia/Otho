@@ -18,7 +18,7 @@
 <br>
 
 <p align="center">
-  <img src="art/panel.png" alt="The Tonal panel: master volume, an equalizer curve over the live spectrum, headphone correction, and volume sliders for FaceTime, Music and Safari" width="420">
+  <img src="art/panel.png" alt="The Tonal panel in light and dark: an equalizer curve over the live spectrum and a frequency scale, a master volume knob, headphone correction, and volume faders for FaceTime, Music and Safari" width="840">
 </p>
 
 <br>

@@ -36,11 +36,6 @@ enum TonalApp {
     }
 }
 
-extension Color {
-    /// Curves and "on" marks. Not the system accent: with the Graphite accent that is grey on grey.
-    static let mark = Color.blue
-}
-
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
     private lazy var store = Store()

@@ -34,11 +34,14 @@ final class StatusPanel: NSObject, NSWindowDelegate {
         store.panelOpened()
 
         let panel = Panel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
-        let top = min(icon.frame.minY, room.maxY)
+        // Just after launch macOS may not have placed the icon yet: open at the menu bar's right end then.
+        let isPlaced = icon.frame.minY > room.midY && icon.frame.maxY <= screen.frame.maxY
+        let top = isPlaced ? min(icon.frame.minY, room.maxY) : room.maxY
+        let left = isPlaced ? icon.frame.minX : room.maxX
         let content = PanelFrame(room: top - room.minY) { [weak panel] size in
             guard let panel else { return }
             // Under the icon, its top edge staying put; moved in when the screen ends first.
-            let x = max(min(icon.frame.minX, room.maxX - size.width), room.minX)
+            let x = max(min(left, room.maxX - size.width), room.minX)
             panel.setFrame(NSRect(x: x, y: top - size.height, width: size.width, height: size.height), display: true)
         } content: {
             PanelView()
@@ -46,7 +49,8 @@ final class StatusPanel: NSObject, NSWindowDelegate {
         let host = NSHostingView(rootView: content.environmentObject(store))
         host.sizingOptions = []
         host.wantsLayer = true
-        host.layer?.cornerRadius = 10
+        host.layer?.cornerRadius = Plate.radius
+        host.layer?.cornerCurve = .continuous
         host.layer?.masksToBounds = true
         panel.contentView = host
         panel.title = "Tonal"
@@ -98,7 +102,7 @@ private struct PanelFrame<Content: View>: View {
         }
         .scrollBounceBehavior(.basedOnSize)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(Color(nsColor: .windowBackgroundColor))
+        .background(Color.faceplate)
         .onChange(of: size) { if let size { onSize(size) } }
     }
 }

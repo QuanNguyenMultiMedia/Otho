@@ -1,47 +1,24 @@
 import SwiftUI
 import TonalCore
 
-/// The headphone row. Its name button grows into the search field, in place.
+/// The headphone search, opened from the strip above it.
 struct HeadphoneSection: View {
     @EnvironmentObject var store: Store
     @ObservedObject var catalog: CatalogLoader
-    @Namespace private var space
     @State private var query = ""
     @State private var picking: Headphone.ID?
     @FocusState private var focused: Bool
 
-    private var isOpen: Bool { store.expanded == .headphones }
-
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 8) {
-                Text("Headphones")
-                Spacer()
-                if isOpen {
-                    Button("Close") { store.expanded = nil }.controlSize(.small)
-                } else {
-                    Button { store.expanded = .headphones } label: { Text(store.profile.correction?.name ?? "None").lineLimit(1) }
-                        .controlSize(.small)
-                        .matchedGeometryEffect(id: "field", in: space, anchor: .topTrailing)
-                }
-            }
-            if isOpen { search.controlSize(.small) }
-        }
-        .animation(.easeOut(duration: 0.2), value: isOpen)
-    }
-
-    private var search: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            TextField("Model", text: $query)
-                .textFieldStyle(.roundedBorder)
+        VStack(alignment: .leading, spacing: 0) {
+            TextField("Model", text: $query, prompt: Text("Model").foregroundStyle(Color.inkSoft)).font(.plate(18)).ruled(.ink)
                 .focused($focused)
-                .matchedGeometryEffect(id: "field", in: space, anchor: .topTrailing)
-                .padding(.bottom, 4)
+                .padding(.bottom, 8)
             if let failure = catalog.failure {
                 HStack {
-                    Text(failure).font(.callout).foregroundStyle(.red).fixedSize(horizontal: false, vertical: true)
+                    Text(failure).font(.plate(12, .medium)).foregroundStyle(Color.alarm).fixedSize(horizontal: false, vertical: true)
                     Spacer()
-                    Button("Retry") { Task { await catalog.load() } }
+                    Button("Retry") { Task { await catalog.load() } }.buttonStyle(BarKeyStyle())
                 }
             } else if let list = catalog.catalog {
                 let found = list.search(query, limit: 6)
@@ -55,21 +32,23 @@ struct HeadphoneSection: View {
                             Spacer()
                             if picking == h.id { ProgressView().controlSize(.mini) }
                         }
-                        .padding(.vertical, 4)
-                        .contentShape(Rectangle())
+                        .padding(.vertical, 5)
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(PrintStyle())
                     .disabled(picking != nil)
                 }
-                if found.isEmpty, !query.isEmpty { Text("No matches").foregroundStyle(.secondary).padding(.vertical, 4) }
+                if found.isEmpty, !query.isEmpty { Text("No matches").foregroundStyle(Color.inkSoft).padding(.vertical, 5) }
             } else {
                 ProgressView().controlSize(.small)
             }
-            HStack {
+            HStack(spacing: 10) {
                 Button("Import file…") { store.importCorrection() }
                 if store.profile.correction != nil { Button("Remove") { store.setCorrection(nil) } }
+                Spacer()
+                Button("Close") { store.expanded = nil }
             }
-            .padding(.top, 8)
+            .buttonStyle(BarKeyStyle())
+            .padding(.top, 14)
         }
         .task {
             // The output is often named after the headphones: start from there.
@@ -81,45 +60,48 @@ struct HeadphoneSection: View {
     }
 }
 
-/// The listening test. Takes the place of the tone curve while it runs.
+/// The listening test. Takes the place of the curve and its keys while it runs.
 struct TastingView: View {
     @EnvironmentObject var store: Store
     let test: TasteTest
     let side: TasteTest.Side
 
     var body: some View {
-        VStack(spacing: 24) {
-            HStack(alignment: .firstTextBaseline) {
-                Text(TasteTest.regions[min(test.region, TasteTest.regions.count - 1)].name).font(.title2.weight(.semibold))
-                Spacer()
-                Text("\(test.region + 1) of \(TasteTest.regions.count)").font(.callout.monospacedDigit()).foregroundStyle(.secondary)
+        VStack(spacing: 18) {
+            Glass {
+                VStack(spacing: 20) {
+                    HStack(alignment: .firstTextBaseline) {
+                        Text(TasteTest.regions[min(test.region, TasteTest.regions.count - 1)].name).font(.plate(22, .medium))
+                        Spacer()
+                        Text("\(test.region + 1) of \(TasteTest.regions.count)").font(.plate(12)).foregroundStyle(Color.print.opacity(0.62))
+                    }
+                    HStack(spacing: 0) {
+                        choice("A", .a)
+                        Color.print.opacity(0.2).frame(width: 1)
+                        choice("B", .b)
+                    }
+                    .fixedSize(horizontal: false, vertical: true)
+                }
+                .padding(.top, 14).padding(.bottom, 20)
             }
-            HStack(spacing: 8) {
-                choice("A", .a)
-                choice("B", .b)
-            }
-            HStack(spacing: 8) {
+            .padding(.horizontal, Plate.glassInset)
+            HStack(spacing: 10) {
                 Button("Cancel") { store.listening = .normal }
                 Spacer()
                 Button("Same") { store.answer(nil) }
-                // Drawn here: the system's prominent style loses its label in this panel.
-                Button { store.answer(side) } label: {
-                    Text(side == .a ? "Prefer A" : "Prefer B").foregroundStyle(.white).padding(.horizontal, 10).padding(.vertical, 3)
-                        .background(RoundedRectangle(cornerRadius: 5).fill(Color.mark)).contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
+                Button(side == .a ? "Prefer A" : "Prefer B") { store.answer(side) }.buttonStyle(BarKeyStyle(isOn: true))
             }
+            .buttonStyle(BarKeyStyle())
+            .padding(.horizontal, Plate.inset)
         }
-        .padding(.vertical, 12)
     }
 
     private func choice(_ name: String, _ s: TasteTest.Side) -> some View {
         Button { store.listening = .tasting(test, s) } label: {
-            Text(name).font(.title3.weight(.medium)).foregroundStyle(side == s ? Color.white : Color.primary).frame(maxWidth: .infinity).padding(.vertical, 12)
-                .background(RoundedRectangle(cornerRadius: 8).fill(side == s ? Color.mark : Color.primary.opacity(0.07)))
-                .contentShape(Rectangle())
+            Text(name).font(.plate(120, .bold)).foregroundStyle(side == s ? Color.signal : Color.print.opacity(0.28))
+                .frame(maxWidth: .infinity)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(PrintStyle())
         .accessibilityAddTraits(side == s ? .isSelected : [])
     }
 }
