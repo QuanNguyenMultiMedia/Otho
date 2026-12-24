@@ -1,0 +1,91 @@
+#if DEBUG
+import SwiftUI
+import TonalCore
+
+/// `--snapshot <folder>`: renders the panel in every state, light and dark, from fixed content, and quits.
+@MainActor
+enum Snapshot {
+    nonisolated static func runIfAsked() {
+        let args = CommandLine.arguments
+        guard let i = args.firstIndex(of: "--snapshot"), i + 1 < args.count else { return }
+        MainActor.assumeIsolated { render(to: URL(fileURLWithPath: args[i + 1])) }
+    }
+
+    private static func render(to folder: URL) {
+        _ = NSApplication.shared
+        for (name, prepare) in states {
+            for dark in [true, false] {
+                let store = makeStore()
+                prepare(store)
+                let host = NSHostingView(rootView: PanelView().environmentObject(store).environment(\.controlActiveState, .key))
+                host.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+                let window = NSWindow(contentRect: .init(origin: .init(x: -5000, y: -5000), size: host.fittingSize),
+                                      styleMask: .borderless, backing: .buffered, defer: false)
+                window.appearance = host.appearance
+                window.contentView = host
+                host.wantsLayer = true
+                host.layer?.backgroundColor = NSColor(white: dark ? 0.16 : 0.96, alpha: 1).cgColor
+                window.orderFrontRegardless()
+                RunLoop.main.run(until: Date().addingTimeInterval(0.5))
+                window.setContentSize(host.fittingSize)
+                RunLoop.main.run(until: Date().addingTimeInterval(0.1))
+                guard let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(host.bounds.width * 2), pixelsHigh: Int(host.bounds.height * 2),
+                                                 bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
+                                                 colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0) else { exit(1) }
+                rep.size = host.bounds.size
+                host.cacheDisplay(in: host.bounds, to: rep)
+                try? rep.representation(using: .png, properties: [:])?
+                    .write(to: folder.appendingPathComponent("\(name)-\(dark ? "dark" : "light").png"))
+                window.orderOut(nil)
+            }
+        }
+        exit(0)
+    }
+
+    private static let states: [(String, (Store) -> Void)] = [
+        ("panel", { _ in }),
+        ("headphones", { $0.expanded = .headphones }),
+        ("tasting", { $0.startTasting() }),
+        ("app", { $0.expanded = .app("com.apple.Music") }),
+        ("speakers", { s in s.settings = SavedState() }),
+        ("error", { $0.error = "Audio capture is off. Allow Tonal in System Settings › Privacy & Security › Screen & System Audio Recording. (-1)" }),
+    ]
+
+    private static func makeStore() -> Store {
+        var settings = SavedState()
+        settings.levels = true
+        settings.ducks = true
+        let correction = Preset(name: "Sennheiser HD 650", bands: [
+            Band(kind: .lowShelf, frequency: 105, gain: 5.8, q: 0.7), Band(kind: .peak, frequency: 180, gain: -2.6, q: 0.6),
+            Band(kind: .peak, frequency: 1300, gain: -1.2, q: 1.8), Band(kind: .peak, frequency: 5600, gain: -2.4, q: 3),
+            Band(kind: .highShelf, frequency: 10000, gain: 2.1, q: 0.7),
+        ])
+        settings.outputs["dac"] = OutputProfile(tone: Preset.builtIn[4], correction: correction, volume: 0.85)
+        settings.apps["com.apple.Music"] = AppSettings(volume: 1.2, tone: Preset.builtIn[1])
+        settings.apps["com.apple.Safari"] = AppSettings(volume: 0.45)
+        func app(_ key: String, _ name: String, _ path: String, call: Bool = false) -> AudioApp {
+            AudioApp(key: key, name: name, icon: NSWorkspace.shared.icon(forFile: path), processes: [1], isPlaying: true, isCall: call)
+        }
+        let store = Store(fixture: settings, outputUID: "dac", outputName: "FiiO KA11", apps: [
+            app("com.apple.FaceTime", "FaceTime", "/System/Applications/FaceTime.app", call: true),
+            app("com.apple.Music", "Music", "/System/Applications/Music.app"),
+            app("com.apple.Safari", "Safari", "/Applications/Safari.app"),
+        ])
+        store.catalog.use(HeadphoneCatalog(markdown: ["AKG K371", "Apple AirPods Max", "Beyerdynamic DT 770 Pro (80 Ohm)",
+                                                      "FiiO FT3 (350 Ohm)", "FiiO FH3", "Moondrop Aria", "Sennheiser HD 600", "Sennheiser HD 650"]
+            .map { "- [\($0)](./x/\($0))" }.joined(separator: "\n")))
+        // Pink-ish noise through the real render path, so the spectrum shows.
+        var noise: [Float] = [], slow: Float = 0, mid: Float = 0
+        for _ in 0..<9600 {
+            let w = Float.random(in: -1...1)
+            slow += (w - slow) * 0.01; mid += (w - mid) * 0.12
+            noise += Array(repeating: slow * 1.4 + mid * 0.4 + w * 0.05, count: 2)
+        }
+        let dsp = store.engine.dsp
+        noise.withUnsafeBufferPointer {
+            dsp.begin(frames: 9600); dsp.add(strip: 0, $0.baseAddress!, channels: 2, frames: 9600); dsp.finish(frames: 9600)
+        }
+        return store
+    }
+}
+#endif

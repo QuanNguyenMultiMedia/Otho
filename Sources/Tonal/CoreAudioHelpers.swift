@@ -62,13 +62,15 @@ struct AudioProcess: Hashable {
     let pid: pid_t
     let bundleID: String
     let isRunningOutput: Bool
+    let isRunningInput: Bool
 
     static func all() -> [AudioProcess] {
         CA.getArray(AudioObjectID(kAudioObjectSystemObject), kAudioHardwarePropertyProcessObjectList).map { obj in
             AudioProcess(object: obj,
                          pid: CA.get(obj, kAudioProcessPropertyPID, default: pid_t(-1)),
                          bundleID: CA.getString(obj, kAudioProcessPropertyBundleID) ?? "",
-                         isRunningOutput: CA.get(obj, kAudioProcessPropertyIsRunningOutput, default: UInt32(0)) != 0)
+                         isRunningOutput: CA.get(obj, kAudioProcessPropertyIsRunningOutput, default: UInt32(0)) != 0,
+                         isRunningInput: CA.get(obj, kAudioProcessPropertyIsRunningInput, default: UInt32(0)) != 0)
         }
     }
 }

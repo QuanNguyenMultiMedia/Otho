@@ -1,0 +1,57 @@
+import Foundation
+
+/// How one output device sounds.
+public struct OutputProfile: Codable, Hashable, Sendable {
+    public var tone: Preset
+    /// Measured correction for the headphones on this output.
+    public var correction: Preset?
+    /// Result of the listening test on this output.
+    public var personal: [Band]?
+    public var volume: Double
+
+    public init(tone: Preset = .flat, correction: Preset? = nil, personal: [Band]? = nil, volume: Double = 1) {
+        self.tone = tone
+        self.correction = correction
+        self.personal = personal
+        self.volume = volume
+    }
+
+    /// Everything under the tone curve.
+    public var foundation: [Band] { (correction?.bands ?? []) + (personal ?? []) }
+}
+
+public struct AppSettings: Codable, Hashable, Sendable {
+    public var volume: Double
+    public var tone: Preset?
+    public init(volume: Double = 1, tone: Preset? = nil) {
+        self.volume = volume
+        self.tone = tone
+    }
+    public var isDefault: Bool { volume == 1 && tone == nil }
+}
+
+/// What the output stage plays right now.
+public enum Listening: Equatable, Sendable {
+    case normal
+    /// The untouched sound, as loud as the equalized one.
+    case original
+    case tasting(TasteTest, TasteTest.Side)
+}
+
+public enum Sound {
+    public static func output(_ p: OutputProfile, enabled: Bool, listening: Listening) -> (bands: [Band], preamp: Double) {
+        let full = p.foundation + p.tone.bands
+        switch listening {
+        case .normal:
+            return enabled ? (full, Curve.preamp(full)) : ([], 0)
+        case .original:
+            return ([], enabled ? Curve.preamp(full) + Curve.loudness(full) : 0)
+        case .tasting(let test, let side):
+            // Both sides play equally loud, so neither wins by volume.
+            let base = (p.correction?.bands ?? []) + p.tone.bands
+            let mine = base + test.bands(side), other = base + test.bands(side.other)
+            let shared = min(Curve.preamp(mine) + Curve.loudness(mine), Curve.preamp(other) + Curve.loudness(other))
+            return (mine, shared - Curve.loudness(mine))
+        }
+    }
+}

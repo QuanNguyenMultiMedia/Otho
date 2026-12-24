@@ -1,26 +1,40 @@
 import AppKit
 import CoreAudio
 import Foundation
+import TonalCore
+
+/// What a route should play: the output, the apps that need a tap of their own, and the output stage.
+struct RouteConfig {
+    struct App {
+        let key: String
+        let processes: [AudioObjectID]
+        let settings: StripSettings
+    }
+    let output: AudioObjectID
+    let apps: [App]
+    let master: MasterSettings
+}
 
 /// Routes all system audio through Tonal using Core Audio process taps (macOS 14.4+, no driver).
 ///
-/// Graph: one global tap (every process except Tonal and the apps with their own volume) plus one tap per
-/// customised app, all muted at the source, gathered in a private aggregate device whose IOProc mixes them
-/// with per-app gain, runs the EQ, and writes to the real output device.
+/// Graph: one global tap (every process except Tonal and the apps with their own tap) plus one tap per app that
+/// has its own settings, is being levelled or is in a call. All are muted at the source and gathered in a private
+/// aggregate device whose IOProc renders them through `DSP` to the real output device.
 /// Mutated only on Store.engineQueue while a rebuild is in flight; the main thread reads it only between rebuilds.
 final class AudioEngine: @unchecked Sendable {
+    private static let maxAppTaps = 63
+
     /// One live graph: taps, aggregate, IOProc and the DSP that renders it. Each rebuild makes a new one.
     private final class Route {
-        let dsp: DSP
+        var dsp: DSP?
         var taps: [AudioObjectID] = []
         var aggregate = AudioObjectID(kAudioObjectUnknown)
         var procID: AudioDeviceIOProcID?
-        init(dsp: DSP) { self.dsp = dsp }
 
         /// Ramps to silence (≤ 250 ms), then destroys the IOProc, aggregate and taps. Tapped apps unmute after this,
         /// so it only runs once another route has taken over or Tonal is meant to step aside.
         func teardown() {
-            if procID != nil {
+            if procID != nil, let dsp {
                 dsp.fadeTarget = 0
                 let deadline = Date().addingTimeInterval(0.25)
                 while dsp.level > 0.001, Date() < deadline { usleep(5000) }
@@ -38,9 +52,9 @@ final class AudioEngine: @unchecked Sendable {
     }
 
     /// The live route's DSP (the last one when no route is up). Swapped on the engine queue at the end of a rebuild.
-    private(set) var dsp = DSP()
+    private(set) var dsp = DSP(sampleRate: 48000, strips: 1)
     private var route: Route?
-    private(set) var sampleRate: Double = 48000
+    var sampleRate: Double { dsp.sampleRate }
     private(set) var lastError: String? {
         didSet { if let lastError, lastError != oldValue { Log.error("engine: \(lastError)") } }
     }
@@ -53,34 +67,29 @@ final class AudioEngine: @unchecked Sendable {
     /// Make-before-break: the new route starts while the old one still holds its taps, and the old one fades out only
     /// once the new one renders. Tearing down first lets every app play straight to the device, unfiltered, for the
     /// ~300 ms coreaudiod takes to build a route.
-    /// - Parameter groups: app key → its process objects, for apps whose volume isn't 100%.
-    /// - Parameter gains: app key → linear gain.
-    func start(groups: [String: [AudioObjectID]], gains: [String: Float], preset: Preset, enabled: Bool, master: Float) {
+    func start(_ config: RouteConfig) {
         let old = route
         func fail(_ message: String, _ new: Route) {
             lastError = message
             new.teardown()
             stop()
         }
-        let output = CA.defaultOutputDevice
+        let output = config.output
         guard output != kAudioObjectUnknown, let outputUID = CA.getString(output, kAudioDevicePropertyDeviceUID) else {
             lastError = "No output device"
             stop()
             return
         }
         let me = CA.processObject(for: getpid())
-        let ordered = groups.keys.sorted().filter { !(groups[$0] ?? []).isEmpty }.prefix(DSP.maxTaps - 1)
-        var excluded = ordered.flatMap { groups[$0] ?? [] }
+        let apps = Array(config.apps.filter { !$0.processes.isEmpty }.prefix(Self.maxAppTaps))
+        var excluded = apps.flatMap(\.processes)
         if let me { excluded.append(me) }
         // Tonal processes what plays on the default output only. A process playing to another device is left alone:
         // that includes eqMac/Loopback-style apps replaying our own output to the real device, which would feed back.
         let elsewhereNow = Self.processesPlayingElsewhere(than: output)
         excluded += elsewhereNow
 
-        let new = Route(dsp: DSP())
-        let dsp = new.dsp
-        dsp.enabled = enabled
-        dsp.master = master
+        let new = Route()
         var tapUUIDs: [String] = []
         func makeTap(_ desc: CATapDescription) -> Bool {
             desc.uuid = UUID()
@@ -99,10 +108,8 @@ final class AudioEngine: @unchecked Sendable {
         }
 
         guard makeTap(CATapDescription(stereoGlobalTapButExcludeProcesses: excluded)) else { return }
-        dsp.gains[0] = 1
-        for (i, key) in ordered.enumerated() {
-            guard makeTap(CATapDescription(stereoMixdownOfProcesses: groups[key] ?? [])) else { return }
-            dsp.gains[i + 1] = gains[key] ?? 1
+        for app in apps {
+            guard makeTap(CATapDescription(stereoMixdownOfProcesses: app.processes)) else { return }
         }
 
         let description: [String: Any] = [
@@ -123,11 +130,17 @@ final class AudioEngine: @unchecked Sendable {
         }
         new.aggregate = agg
         let rate = CA.get(agg, kAudioDevicePropertyNominalSampleRate, default: Float64(48000))
-        dsp.tapCount = tapUUIDs.count
-        dsp.setSampleRate(rate)
         // EQ is in place before the first sample, so the new route is never heard unfiltered.
-        dsp.load(preamp: preset.preamp, bands: preset.bands, sampleRate: rate)
-        dsp.resetForStart()
+        let dsp = DSP(sampleRate: rate, strips: tapUUIDs.count)
+        dsp.set(config.master)
+        for (i, app) in apps.enumerated() {
+            dsp.set(app.settings, strip: i + 1)
+            // Levelling carries on from what the last route learnt about this app.
+            if old != nil, let was = tapKeys.firstIndex(of: app.key) { dsp.seed(self.dsp.history(strip: was + 1), strip: i + 1) }
+        }
+        if old != nil { dsp.seed(self.dsp.history(strip: 0), strip: 0) }
+        dsp.prepare()
+        new.dsp = dsp
 
         let tapCount = tapUUIDs.count
         var proc: AudioDeviceIOProcID?
@@ -147,14 +160,13 @@ final class AudioEngine: @unchecked Sendable {
         }
         route = new
         self.dsp = dsp
-        sampleRate = rate
         elsewhere = elsewhereNow
-        tappedGroups = Dictionary(uniqueKeysWithValues: ordered.map { ($0, Set(groups[$0] ?? [])) })
-        tapKeys = Array(ordered)
+        tappedGroups = Dictionary(uniqueKeysWithValues: apps.map { ($0.key, Set($0.processes)) })
+        tapKeys = apps.map(\.key)
         lastError = nil
         let outName = CA.getString(output, kAudioObjectPropertyName) ?? outputUID
         Log.info("engine \(old == nil ? "started" : "swapped"): output='\(outName)' sampleRate=\(rate) taps=\(tapCount) " +
-                 "ownTaps=\(Array(ordered)) gains=\(ordered.map { gains[$0] ?? 1 }) excludedProcs=\(excluded.count)")
+                 "ownTaps=\(tapKeys) excludedProcs=\(excluded.count)")
         CA.listen(agg, kAudioDeviceProcessorOverload) { Log.warn("engine: IO overload on aggregate (audio thread missed a deadline)") }
         onRebuild?()
     }
@@ -173,8 +185,8 @@ final class AudioEngine: @unchecked Sendable {
     }
     private var elsewhere: Set<AudioObjectID> = []
 
-    /// True only when what we hear would be wrong: the output moved, the set of customised apps changed, a
-    /// customised app's process is playing outside its tap, or a process moved to or from another output device.
+    /// True only when what we hear would be wrong: the output moved, the set of tapped apps grew, a
+    /// tapped app's process is playing outside its tap, or a process moved to or from another output device.
     /// Helpers that spawn or exit without playing don't count; every rebuild is a short gap in the audio.
     func rebuildReason(groups: [String: [AudioObjectID]]) -> String? {
         let output = CA.defaultOutputDevice
@@ -183,9 +195,10 @@ final class AudioEngine: @unchecked Sendable {
         let rate = CA.get(aggregate, kAudioDevicePropertyNominalSampleRate, default: Float64(0))
         if rate != sampleRate { return "sample rate \(sampleRate) → \(rate)" }
         let wanted = groups.filter { !$0.value.isEmpty }
-        // Only an app that gained a tap matters; a customised app that quit leaves a harmless, empty tap behind.
+        // Only an app that needs a tap and has none matters; one that quit or went back to defaults keeps a
+        // harmless tap until the next rebuild.
         let added = Set(wanted.keys).subtracting(tappedGroups.keys)
-        if !added.isEmpty { return "customised apps added \(added.sorted())" }
+        if !added.isEmpty { return "apps need a tap \(added.sorted())" }
         for (key, procs) in wanted {
             let tapped = tappedGroups[key] ?? []
             if procs.contains(where: { !tapped.contains($0) && CA.get($0, kAudioProcessPropertyIsRunningOutput, default: UInt32(0)) != 0 }) {
@@ -200,15 +213,16 @@ final class AudioEngine: @unchecked Sendable {
         CA.getArray(aggregate, kAudioAggregateDevicePropertyActiveSubDeviceList).first ?? CA.defaultOutputDevice
     }
 
-    func setGain(_ gain: Float, for key: String) {
-        guard let i = tapKeys.firstIndex(of: key) else { return }
-        dsp.gains[i + 1] = gain
+    /// Settings for the running route; no rebuild.
+    func update(master: MasterSettings, app: (String) -> StripSettings) {
+        dsp.set(master)
+        for (i, key) in tapKeys.enumerated() { dsp.set(app(key), strip: i + 1) }
     }
 
     /// Steps aside entirely: apps play to the device directly.
     func stop() {
         guard let route else { return }
-        Log.info("engine stopping: fading out (level=\(route.dsp.level))")
+        Log.info("engine stopping: fading out (level=\(route.dsp?.level ?? 0))")
         route.teardown()
         self.route = nil
         tappedGroups = [:]
@@ -221,10 +235,8 @@ final class AudioEngine: @unchecked Sendable {
         let outs = UnsafeMutableAudioBufferListPointer(output)
         guard outs.count > 0 else { return }
         let outChannels = Int(max(outs[0].mNumberChannels, 1))
-        let frames = min(Int(outs[0].mDataByteSize) / (4 * outChannels), 16384)
-        dsp.callbacks += 1
-        let s = dsp.scratch
-        s.update(repeating: 0, count: frames * 2)
+        let frames = min(Int(outs[0].mDataByteSize) / (4 * outChannels), DSP.maxFrames)
+        dsp.begin(frames: frames)
 
         // Taps are the last `tapCount` input buffers; the output device's own inputs (if any) come first.
         let offset = max(ins.count - tapCount, 0)
@@ -234,15 +246,11 @@ final class AudioEngine: @unchecked Sendable {
             let ch = Int(max(buf.mNumberChannels, 1))
             let n = min(frames, Int(buf.mDataByteSize) / (4 * ch))
             if n < frames { dsp.shortBuffers += 1 }
-            let right = ch > 1 ? 1 : 0
-            for i in 0..<n {
-                let g = dsp.stepGain(t)
-                s[2 * i] += data[i * ch] * g
-                s[2 * i + 1] += data[i * ch + right] * g
-            }
+            dsp.add(strip: t, data, channels: ch, frames: n)
         }
 
-        dsp.process(frames: frames)
+        dsp.finish(frames: frames)
+        let s = dsp.output
 
         if outs.count == 1 {
             guard let out = outs[0].mData?.assumingMemoryBound(to: Float.self) else { return }

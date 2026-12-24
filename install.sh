@@ -2,7 +2,7 @@
 # Builds Tonal, bundles it, signs it with a valid Apple Development identity and installs it to /Applications.
 set -e
 cd "$(dirname "$0")"
-swift build -c release -Xswiftc -Osize
+swift build -c release
 APP=build/Tonal.app
 mkdir -p $APP/Contents/MacOS
 cp .build/release/Tonal $APP/Contents/MacOS/

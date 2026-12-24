@@ -4,6 +4,10 @@ import PackageDescription
 let package = Package(
     name: "Tonal",
     platforms: [.macOS(.v15)],
-    targets: [.executableTarget(name: "Tonal", path: "Sources/Tonal")],
+    targets: [
+        .target(name: "TonalCore", path: "Sources/TonalCore"),
+        .executableTarget(name: "Tonal", dependencies: ["TonalCore"], path: "Sources/Tonal"),
+        .testTarget(name: "TonalCoreTests", dependencies: ["TonalCore"], path: "Tests/TonalCoreTests"),
+    ],
     swiftLanguageModes: [.v5]
 )

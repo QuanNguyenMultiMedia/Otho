@@ -1,0 +1,234 @@
+import SwiftUI
+import TonalCore
+
+/// Draggable tone curve. Handles sit on the summed curve; dragging one makes the curve pass through the pointer.
+struct CurveEditor: View {
+    let tone: Preset
+    /// Correction and personal bands under the tone curve, drawn as a thin line.
+    var foundation: [Band] = []
+    /// Live output behind the curve.
+    var live: DSP?
+    @Binding var selected: UUID?
+    let onChange: (Preset) -> Void
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var analyzer = SpectrumAnalyzer()
+    /// Held while dragging, so the scale doesn't run away from the pointer.
+    @State private var dragRange: Double?
+
+    private let minF = 20.0, maxF = 20000.0
+    private var range: Double {
+        if let dragRange { return dragRange }
+        let peak = (tone.bands + foundation).map { band in
+            max(abs(Curve.response(tone.bands, at: band.frequency)), abs(Curve.response(foundation, at: band.frequency)))
+        }.max() ?? 0
+        return max(9, peak + 3)
+    }
+
+    var body: some View {
+        GeometryReader { geo in
+            let size = geo.size, range = range
+            ZStack {
+                if let live, !reduceMotion {
+                    TimelineView(.animation(minimumInterval: 1 / 30)) { time in
+                        Canvas { ctx, size in
+                            drawSpectrum(ctx, size, analyzer.update(from: live.spectrum, sampleRate: live.sampleRate,
+                                                                    at: time.date.timeIntervalSinceReferenceDate))
+                        }
+                    }
+                }
+                Canvas { ctx, size in
+                    drawGrid(ctx, size, range)
+                    if !foundation.isEmpty {
+                        ctx.stroke(path(foundation, size, range), with: .color(.secondary), style: StrokeStyle(lineWidth: 1, lineJoin: .round))
+                    }
+                    drawCurve(ctx, size, range)
+                }
+                ForEach(tone.bands) { band in handle(band, size, range) }
+            }
+        }
+    }
+
+    private func handle(_ band: Band, _ size: CGSize, _ range: Double) -> some View {
+        let isSel = band.id == selected
+        let level = Curve.response(tone.bands, at: band.frequency)
+        return Circle()
+            .fill(isSel ? Color.accentColor : Color.primary)
+            .overlay(Circle().strokeBorder(Color(nsColor: .windowBackgroundColor), lineWidth: 2))
+            .frame(width: isSel ? 14 : 11, height: isSel ? 14 : 11)
+            .contentShape(Circle().inset(by: -6))
+            .position(x: x(band.frequency, size.width), y: y(level, size.height, range))
+            .gesture(DragGesture(minimumDistance: 0)
+                .onChanged { v in
+                    selected = band.id
+                    if dragRange == nil { dragRange = range }
+                    guard hypot(v.translation.width, v.translation.height) > 1 else { return }
+                    move(band.id, to: f(v.location.x, size.width).rounded(), level: g(v.location.y, size.height, range))
+                }
+                .onEnded { _ in dragRange = nil })
+            .accessibilityElement()
+            .accessibilityLabel(Text("\(band.frequency, format: .number.precision(.fractionLength(0))) Hz"))
+            .accessibilityValue(Text("\(level, format: .number.precision(.fractionLength(1))) dB"))
+            .accessibilityAdjustableAction { move(band.id, to: band.frequency, level: level + ($0 == .increment ? 1 : -1)) }
+    }
+
+    private func move(_ id: UUID, to frequency: Double, level: Double) {
+        guard let i = tone.bands.firstIndex(where: { $0.id == id }) else { return }
+        var p = tone
+        p.bands[i].frequency = frequency
+        p.bands[i].gain = (Curve.gain(for: level, band: i, in: p.bands) * 10).rounded() / 10
+        onChange(p)
+    }
+
+    private func x(_ f: Double, _ w: CGFloat) -> CGFloat { w * log(f / minF) / log(maxF / minF) }
+    private func f(_ x: CGFloat, _ w: CGFloat) -> Double { min(max(minF * pow(maxF / minF, Double(x / w)), minF), maxF) }
+    private func y(_ g: Double, _ h: CGFloat, _ range: Double) -> CGFloat { h / 2 - CGFloat(min(max(g / range, -1), 1)) * h / 2 }
+    private func g(_ y: CGFloat, _ h: CGFloat, _ range: Double) -> Double { min(max(Double((h / 2 - y) / (h / 2)) * range, -range), range) }
+
+    private func drawSpectrum(_ ctx: GraphicsContext, _ size: CGSize, _ levels: [Double]) {
+        guard levels.contains(where: { $0 > 0.01 }) else { return }
+        let step = size.width / CGFloat(levels.count - 1)
+        let points = levels.enumerated().map { CGPoint(x: CGFloat($0) * step, y: size.height * (1 - $1)) }
+        var p = Path()
+        p.move(to: CGPoint(x: 0, y: size.height))
+        p.addLine(to: points[0])
+        for (a, b) in zip(points, points.dropFirst()) {
+            p.addQuadCurve(to: CGPoint(x: (a.x + b.x) / 2, y: (a.y + b.y) / 2), control: a)
+        }
+        p.addLine(to: points[points.count - 1])
+        p.addLine(to: CGPoint(x: size.width, y: size.height))
+        ctx.fill(p, with: .color(.primary.opacity(0.13)))
+    }
+
+    private func drawGrid(_ ctx: GraphicsContext, _ size: CGSize, _ range: Double) {
+        var grid = Path()
+        for freq in [100.0, 1000, 10000] {
+            grid.move(to: CGPoint(x: x(freq, size.width), y: 0))
+            grid.addLine(to: CGPoint(x: x(freq, size.width), y: size.height))
+        }
+        for db in [-6.0, 6] {
+            grid.move(to: CGPoint(x: 0, y: y(db, size.height, range)))
+            grid.addLine(to: CGPoint(x: size.width, y: y(db, size.height, range)))
+        }
+        ctx.stroke(grid, with: .color(.secondary.opacity(0.15)), lineWidth: 1)
+        var zero = Path()
+        zero.move(to: CGPoint(x: 0, y: size.height / 2))
+        zero.addLine(to: CGPoint(x: size.width, y: size.height / 2))
+        ctx.stroke(zero, with: .color(.secondary.opacity(0.35)), lineWidth: 1)
+        for (db, label) in [(6.0, "+6"), (0, "0"), (-6, "−6")] {
+            ctx.draw(Text(label).font(.system(size: 9).monospacedDigit()).foregroundColor(.secondary),
+                     at: CGPoint(x: 2, y: y(db, size.height, range) - 2), anchor: .bottomLeading)
+        }
+        for (freq, label) in [(100.0, "100"), (1000, "1k"), (10000, "10k")] {
+            ctx.draw(Text(label).font(.system(size: 9)).foregroundColor(.secondary),
+                     at: CGPoint(x: x(freq, size.width) + 3, y: size.height - 2), anchor: .bottomLeading)
+        }
+    }
+
+    private func path(_ bands: [Band], _ size: CGSize, _ range: Double) -> Path {
+        let filters = bands.map { Biquad($0, sampleRate: Curve.referenceRate) }
+        var path = Path()
+        let steps = max(Int(size.width / 2), 1)
+        for i in 0...steps {
+            let px = CGFloat(i) / CGFloat(steps) * size.width
+            let db = filters.reduce(0.0) { $0 + $1.response(at: f(px, size.width), sampleRate: Curve.referenceRate) }
+            let pt = CGPoint(x: px, y: y(db, size.height, range))
+            i == 0 ? path.move(to: pt) : path.addLine(to: pt)
+        }
+        return path
+    }
+
+    private func drawCurve(_ ctx: GraphicsContext, _ size: CGSize, _ range: Double) {
+        let line = path(tone.bands, size, range)
+        var fill = line
+        fill.addLine(to: CGPoint(x: size.width, y: size.height / 2))
+        fill.addLine(to: CGPoint(x: 0, y: size.height / 2))
+        ctx.fill(fill, with: .color(.accentColor.opacity(0.18)))
+        ctx.stroke(line, with: .color(.accentColor), style: StrokeStyle(lineWidth: 2, lineJoin: .round))
+    }
+}
+
+struct BandControls: View {
+    let tone: Preset
+    let band: Band
+    @Binding var selected: UUID?
+    let onChange: (Preset) -> Void
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Picker("Shape", selection: binding(\.kind)) {
+                Text("Bell").tag(FilterKind.peak)
+                Text("Low shelf").tag(FilterKind.lowShelf)
+                Text("High shelf").tag(FilterKind.highShelf)
+            }
+            .labelsHidden().frame(width: 92)
+            field("Hz", limited(\.frequency, 20...20000), format: .number.precision(.fractionLength(0)))
+            field("dB", limited(\.gain, -Preset.gainLimit...Preset.gainLimit), format: .number.precision(.fractionLength(1)))
+            field("Q", limited(\.q, 0.1...20), format: .number.precision(.fractionLength(2)))
+            Spacer(minLength: 0)
+            Button {
+                var p = tone
+                p.bands.removeAll { $0.id == band.id }
+                selected = nil
+                onChange(p)
+            } label: { Image(systemName: "trash") }
+                .buttonStyle(.borderless).help("Remove band")
+        }
+        .controlSize(.small)
+    }
+
+    private func field(_ unit: String, _ value: Binding<Double>, format: FloatingPointFormatStyle<Double>) -> some View {
+        HStack(spacing: 2) {
+            TextField(unit, value: value, format: format).textFieldStyle(.roundedBorder).frame(width: 52)
+            Text(unit).font(.caption).foregroundStyle(.secondary)
+        }
+    }
+
+    private func binding<T>(_ key: WritableKeyPath<Band, T>) -> Binding<T> {
+        Binding(get: { band[keyPath: key] }, set: { value in
+            guard let i = tone.bands.firstIndex(where: { $0.id == band.id }) else { return }
+            var p = tone
+            p.bands[i][keyPath: key] = value
+            onChange(p)
+        })
+    }
+
+    private func limited(_ key: WritableKeyPath<Band, Double>, _ range: ClosedRange<Double>) -> Binding<Double> {
+        let raw = binding(key)
+        return Binding(get: { raw.wrappedValue }, set: { raw.wrappedValue = min(max($0, range.lowerBound), range.upperBound) })
+    }
+}
+
+/// Curve plus the fields of the selected band.
+struct ToneEditor: View {
+    let tone: Preset
+    var foundation: [Band] = []
+    var live: DSP?
+    @Binding var selected: UUID?
+    let onChange: (Preset) -> Void
+
+    var body: some View {
+        VStack(spacing: 8) {
+            CurveEditor(tone: tone, foundation: foundation, live: live, selected: $selected, onChange: onChange).frame(height: 140)
+            if let band = tone.bands.first(where: { $0.id == selected }) {
+                BandControls(tone: tone, band: band, selected: $selected, onChange: onChange)
+            }
+        }
+        .animation(.easeOut(duration: 0.2), value: selected)
+    }
+}
+
+struct PresetMenu: View {
+    @EnvironmentObject var store: Store
+    let tone: Preset
+    let onPick: (Preset) -> Void
+
+    var body: some View {
+        Menu(store.displayName(tone)) {
+            Section("Built-in") { ForEach(Preset.builtIn) { p in Button(p.name) { onPick(p) } } }
+            if !store.settings.presets.isEmpty {
+                Section("Saved") { ForEach(store.settings.presets) { p in Button(p.name) { onPick(p) } } }
+            }
+        }
+    }
+}
