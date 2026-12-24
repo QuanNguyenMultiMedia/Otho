@@ -301,21 +301,28 @@ struct ToneEditor: View {
         }
     }
 
+    /// A dot at the top of the name's last letter: the sound was changed. It is part of the text, so it follows the name onto a second line.
+    private func mark(over step: Font.Step) -> Text {
+        Text("\u{202F}").font(.system(size: step.rawValue * 0.4))
+            + Text(Image(systemName: "circle.fill")).font(.system(size: step.rawValue * 0.24)).baselineOffset(step.rawValue * 0.56)
+            .foregroundStyle(store.settings.enabled ? Color.signal : .soft)
+    }
+
     /// The sound's name, which opens the others.
     private var menu: some View {
-        let isMain = naming != nil, name = store.displayName(tone)
+        let isMain = naming != nil, isEdited = store.isEdited(tone), step: Font.Step = isMain ? .display : .lead
         return Button {
             picking.toggle()
         } label: {
             HStack(spacing: Look.tight) {
                 // Only the panel's own sound may take a second line.
-                Text(name).font(.otho(isMain ? .display : .lead, bold: true)).lineLimit(isMain ? 2 : 1).minimumScaleFactor(isMain ? 0.7 : 1).multilineTextAlignment(.leading)
+                (Text(tone.name) + (isEdited ? mark(over: step) : Text(""))).font(.otho(step, bold: true)).lineLimit(isMain ? 2 : 1).minimumScaleFactor(isMain ? 0.7 : 1).multilineTextAlignment(.leading)
                     .turns(with: tone.name)
                 Image(systemName: "chevron.down").font(.system(size: 11, weight: .semibold)).foregroundStyle(Color.soft)
                     .rotationEffect(.degrees(picking ? 180 : 0)).accessibilityHidden(true)
             }
         }
-        .buttonStyle(Press()).accessibilityLabel("Sound: \(name)").accessibilityHint(picking ? "Closes the sounds" : "Shows the sounds")
+        .buttonStyle(Press()).help(isEdited ? "Edited" : "").accessibilityLabel("Sound: \(tone.name)\(isEdited ? ", edited" : "")").accessibilityHint(picking ? "Closes the sounds" : "Shows the sounds")
     }
 }
 

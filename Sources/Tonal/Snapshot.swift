@@ -107,6 +107,16 @@ enum Snapshot {
     private static let states: [(String, (Store) -> Void)] = [
         ("panel", { _ in }),
         ("long", { $0.profile.tone.name = "Tangzu Wan'er (Emerald)" }),
+        ("edited", { $0.profile.tone.bands[2].gain += 3 }),
+        ("edited-long", { s in
+            var long = s.profile.correction!
+            long.name = "Tangzu Wan'er (Emerald)"
+            s.settings.presets = [long]
+            long.bands[2].gain += 3
+            s.profile.tone = long
+            s.settings.apps["com.apple.Music"]?.tone?.bands[0].gain += 2
+            s.expanded = .app("com.apple.Music")
+        }),
         ("login", { $0.error = Problem("Allow Otho under Login Items to open it at login.", page: .loginItems); $0.expanded = .shortcuts }),
         ("sounds", { s in
             var warm = Preset.builtIn[1], long = s.profile.correction!

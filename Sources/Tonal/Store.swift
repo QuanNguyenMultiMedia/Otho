@@ -218,9 +218,9 @@ final class Store: ObservableObject {
 
     // MARK: EQ
 
-    func displayName(_ p: Preset) -> String {
-        guard let saved = (Preset.builtIn + settings.presets).last(where: { $0.name == p.name }) else { return p.name }
-        return saved.sameSound(as: p) ? p.name : p.name + " •"
+    /// True once a sound differs from the one kept under its name.
+    func isEdited(_ p: Preset) -> Bool {
+        (Preset.builtIn + settings.presets).last { $0.name == p.name }.map { !$0.sameSound(as: p) } ?? false
     }
 
     func savePreset(as typed: String) {
