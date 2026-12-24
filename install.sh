@@ -20,13 +20,11 @@ pick_identity() {
   done
   rm -rf "$(dirname $probe)"
 }
-SIGN_ID=${TONAL_SIGN_ID:-$(pick_identity)}
-if [ -z "$SIGN_ID" ]; then echo "No unrevoked Apple Development identity; set TONAL_SIGN_ID" >&2; exit 1; fi
+SIGN_ID=${OTHO_SIGN_ID:-$(pick_identity)}
+if [ -z "$SIGN_ID" ]; then echo "No unrevoked Apple Development identity; set OTHO_SIGN_ID" >&2; exit 1; fi
 codesign --force --options runtime --sign "$SIGN_ID" $APP
 # Never replace a running copy with a bundle that won't launch.
 codesign --verify --strict $APP
-# Up to 1.3 the app was called Tonal; both share one identity, so only one may run.
-for name in Tonal Otho; do pkill -x $name && while pgrep -x $name >/dev/null; do sleep 0.1; done || true; done
+pkill -x Otho && while pgrep -x Otho >/dev/null; do sleep 0.1; done || true
 ditto $APP /Applications/Otho.app
-if [ -d /Applications/Tonal.app ]; then echo "Tonal.app is still in Applications. Move it to the Trash: Otho replaces it."; fi
 open /Applications/Otho.app

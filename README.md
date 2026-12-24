@@ -22,8 +22,6 @@ A free menu bar equalizer for Mac, with separate volume for each app.
 
 The app isn't notarized. Open it once, then click Open Anyway in System Settings, Privacy & Security. Allow it to record system audio; nothing is saved or sent.
 
-If you have Tonal, the old version, quit and delete it first. Your settings stay.
-
 If the sound stops, open Otho again.
 
 ## Build
@@ -33,7 +31,7 @@ Needs Xcode 16.
 ```sh
 git clone https://github.com/QuanNguyenMultiMedia/Otho.git
 cd Otho
-TONAL_SIGN_ID=- ./install.sh
+OTHO_SIGN_ID=- ./install.sh
 ```
 
 ## License
