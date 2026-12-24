@@ -96,6 +96,7 @@ svg("mark-mono.svg", "-215 -215 460 430", face(INK, WHITE))
 svg("mark-small.svg", "-215 -215 460 430", face(RED, WHITE, line=22))
 svg("icon.svg", "0 0 1024 1024", ground(1024, 1024, RED) + at(492, 512, 1.6, face(WHITE, RED)))
 svg("wordmark.svg", "-30 -120 880 350", word(INK, RED, WHITE))
+svg("wordmark-dark.svg", "-30 -120 880 350", word(WHITE, RED, "#0D1117"))   # on GitHub's dark page
 tile = f'<rect width="300" height="300" rx="68" fill="{RED}"/>' + at(145, 150, 0.47, face(WHITE, RED))
 svg("sheet.svg", "0 0 2400 1500", ground(2400, 1500, WHITE) + at(430, 450, 1.25, face(RED, WHITE)) + at(980, 330, 1.45, word(INK, RED, WHITE))
     + at(180, 1000, 1, tile) + at(690, 1150, 0.4, face(RED, WHITE)) + at(890, 1150, 0.2, face(RED, WHITE)) + at(1000, 1150, 0.08, face(RED, WHITE, 22))
