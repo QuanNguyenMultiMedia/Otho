@@ -7,6 +7,8 @@ struct CurveEditor: View {
     let tone: Preset
     /// Correction and personal bands under the tone curve, drawn as a thin line.
     var foundation: [Band] = []
+    /// The line shows while it helps. The scale always leaves room for it, so the curve doesn't change size when it comes.
+    var showsFoundation = true
     /// Live output behind the curve.
     var live: DSP?
     /// Out of the sound: the form loses its colour.
@@ -46,7 +48,7 @@ struct CurveEditor: View {
         GeometryReader { geo in
             let size = CGSize(width: geo.size.width, height: geo.size.height - scaleHeight), range = range
             ZStack(alignment: .topLeading) {
-                CurvePlot(tone: isRisen ? tone.bands : [], foundation: isRisen ? foundation : [], axis: axis(size.width), range: range, isHeard: !isDimmed, labels: .otho(.small),
+                CurvePlot(tone: isRisen ? tone.bands : [], foundation: isRisen && showsFoundation ? foundation : [], axis: axis(size.width), range: range, isHeard: !isDimmed, labels: .otho(.small),
                           live: reduceMotion ? nil : live, ring: ring)
                     .frame(width: size.width, height: size.height)
                 ForEach([100.0, 1000, 10000], id: \.self) { freq in
@@ -294,11 +296,11 @@ struct AddPointButton: View {
 
     var body: some View {
         if tone.bands.count < Preset.maxBands {
-            Button("Add point") {
+            Button {
                 isAdding = false
                 selected = tone.adding(at: Curve.openFrequency(among: tone.bands), onChange)
-            }
-            .buttonStyle(Word())
+            } label: { IconWord(.plus, "Add point") }
+            .buttonStyle(Word(quiet: true))
             .frame(minHeight: 28)
             .onHover { isAdding = $0 }
             .onDisappear { isAdding = false }
@@ -313,7 +315,7 @@ struct ToneEditor: View {
     var foundation: [Band] = []
     var live: DSP?
     var isDimmed = false
-    var height: CGFloat = 232
+    var height: CGFloat = 320
     @Binding var selected: UUID?
     /// True while the sounds are laid out under the name. They stay while a band is selected, so the curve never moves under the pointer.
     @Binding var picking: Bool
@@ -338,6 +340,9 @@ struct ToneEditor: View {
                 }
             }
             .padding(.horizontal, Look.inset)
+            if naming != nil, store.expanded == .output {
+                OutputSection().padding(.horizontal, Look.inset).padding(.vertical, Look.apart).transition(Motion.opening)
+            }
             if picking {
                 SoundPicker(tone: tone, onImport: onImport, naming: naming) { next in
                     // The curve swings over to the new sound.
@@ -348,7 +353,7 @@ struct ToneEditor: View {
                 .padding(.horizontal, Look.inset).padding(.top, Look.apart).padding(.bottom, Look.apart - Look.near)
                 .transition(Motion.opening)
             }
-            CurveEditor(tone: tone, foundation: foundation, live: live, isDimmed: isDimmed, selected: $selected, isAdding: isAdding, onChange: onChange)
+            CurveEditor(tone: tone, foundation: foundation, showsFoundation: selected != nil || store.expanded == .headphones, live: live, isDimmed: isDimmed, selected: $selected, isAdding: isAdding, onChange: onChange)
                 .frame(height: height).padding(.top, Look.near)
             if let band = tone.bands.first(where: { $0.id == selected }) {
                 BandControls(tone: tone, band: band, selected: $selected, onChange: onChange).padding(.horizontal, Look.inset).padding(.top, Look.apart)
@@ -359,6 +364,7 @@ struct ToneEditor: View {
 
     private var title: some View {
         VStack(alignment: .leading, spacing: Look.tight) {
+            output
             menu
             HStack(spacing: Look.apart) {
                 CompareButton()
@@ -375,6 +381,24 @@ struct ToneEditor: View {
             .foregroundStyle(store.settings.enabled ? Color.signal : .soft)
     }
 
+    /// The output's name, which opens the others.
+    private var output: some View {
+        let isOpen = store.expanded == .output
+        return Button { store.expanded = isOpen ? nil : .output } label: {
+            HStack(spacing: Look.tight) {
+                Text(store.outputName).font(.otho(.display, bold: true)).lineLimit(2).minimumScaleFactor(0.7).multilineTextAlignment(.leading)
+                    .turns(with: store.outputName)
+                chevron(isOpen)
+            }
+        }
+        .buttonStyle(Press()).accessibilityLabel("Output: \(store.outputName)").accessibilityHint(isOpen ? "Closes the outputs" : "Shows the outputs")
+    }
+
+    private func chevron(_ isOpen: Bool) -> some View {
+        Image(systemName: "chevron.down").font(.system(size: 11, weight: .semibold)).foregroundStyle(Color.soft)
+            .rotationEffect(.degrees(isOpen ? 180 : 0)).accessibilityHidden(true)
+    }
+
     /// The sound's name, which opens the others. The output's own curve stands under the output's name: a change there saves itself,
     /// so only an app's curve is ever marked as changed.
     private var menu: some View {
@@ -382,19 +406,12 @@ struct ToneEditor: View {
         return Button {
             picking.toggle()
         } label: {
-            VStack(alignment: .leading, spacing: Look.tight) {
-                if isMain {
-                    Text(store.outputName).font(.otho(.display, bold: true)).lineLimit(2).minimumScaleFactor(0.7).multilineTextAlignment(.leading)
-                        .turns(with: store.outputName)
-                }
-                HStack(spacing: Look.tight) {
-                    (Text(tone.name) + (isEdited ? mark(over: .lead) : Text(""))).font(.otho(.lead, bold: !isMain)).lineLimit(1).turns(with: tone.name)
-                    Image(systemName: "chevron.down").font(.system(size: 11, weight: .semibold)).foregroundStyle(Color.soft)
-                        .rotationEffect(.degrees(picking ? 180 : 0)).accessibilityHidden(true)
-                }
+            HStack(spacing: Look.tight) {
+                (Text(tone.name) + (isEdited ? mark(over: .lead) : Text(""))).font(.otho(.lead, bold: !isMain)).lineLimit(1).turns(with: tone.name)
+                chevron(picking)
             }
         }
-        .buttonStyle(Press()).help(isEdited ? "Edited" : "").accessibilityLabel("\(isMain ? "\(store.outputName), sound" : "Sound"): \(tone.name)\(isEdited ? ", edited" : "")").accessibilityHint(picking ? "Closes the sounds" : "Shows the sounds")
+        .buttonStyle(Press()).help(isEdited ? "Edited" : "").accessibilityLabel("Sound: \(tone.name)\(isEdited ? ", edited" : "")").accessibilityHint(picking ? "Closes the sounds" : "Shows the sounds")
     }
 }
 

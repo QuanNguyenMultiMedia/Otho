@@ -24,8 +24,8 @@ The microphone is the other way round and needs one: the real microphone → `Vo
 - `Microphone.swift` when it listens, to what, and when it gives up. `MicEngine.swift` one listen. `MicDriver.swift` adding, removing and the sign of life. `MicrophoneSection.swift` its part of the panel
 - `Store.swift` owns all state. Views read it and call it
 - `AudioEngine.swift` the taps and routes. `Watchdog.swift` the second process that keeps a crash from turning into a jump in volume. `CapturePermission.swift`
-- `StatusPanel.swift` the menu bar icon and window. `PanelView.swift` the panel, top to bottom. `CurveEditor.swift` the curve, its points, the list of sounds and saving presets
-- `Look.swift` sizes, gaps, `Word` and `Press` buttons, faders. `Snapshot.swift` pictures, films and key presses for checking
+- `StatusPanel.swift` the menu bar icon and window. `PanelView.swift` the panel: the sound's pane on the left, and on the right what plays, what it plays on and Otho itself. `CurveEditor.swift` the curve, its points, the list of sounds and saving presets
+- `Look.swift` sizes, gaps, the panes, the columns, `Word` and `Press` buttons, faders. `Icon.swift` the icons, as SVG. `Snapshot.swift` pictures, films and key presses for checking
 - `Face/` the head, drawn curve, motion, splash, tips and `Form.metal`. Shared with the iPhone app, so a change here shows there too
 
 `art/logo/build.py` writes the logo files and the head's curves.
@@ -64,6 +64,8 @@ A new state of the panel gets an entry in `states` in `Snapshot.swift`.
 
 - The panel is laid out at full height and the window only uncovers it. Laid out while the window moves, it shakes.
 - Things open right under what was clicked. No sheets, popovers or cards over the panel.
+- Only one thing is open at a time, the list of sounds included: `Store.expanded`.
+- Every row of the right pane keeps to `Column`. A new icon goes in `Icon`, on the same field and weight, always beside its word.
 - What opens or closes with an animation must be part of `Room` in `PanelView`.
 - Red means in the sound, or the current choice. Everything else is ink or soft.
 - Colours, sizes, gaps and speeds come from `Look`, `Font.otho` and `Motion`. With Reduce Motion on, nothing travels.

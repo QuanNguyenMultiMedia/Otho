@@ -1,7 +1,7 @@
 import SwiftUI
 import TonalCore
 
-/// The headphone search, opened from the strip above it.
+/// The headphone search, opened from its row.
 struct HeadphoneSection: View {
     @EnvironmentObject var store: Store
     @ObservedObject var catalog: CatalogLoader

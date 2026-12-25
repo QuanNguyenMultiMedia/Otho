@@ -10,9 +10,9 @@ extension Font {
         case small = 11
         /// What can be read or pressed.
         case body = 13
-        /// What is being worked on in an open section.
+        /// What is being worked on: the sound's name, the volume, a point's numbers.
         case lead = 20
-        /// The two things the panel is about: the sound's name and the volume.
+        /// The one headline: the output's name.
         case display = 36
         /// The two sides of the listening test.
         case letter = 144
@@ -24,13 +24,36 @@ extension Font {
 /// The panel's one rhythm, each step about twice the last: `tight` inside a thing, `near` between things of a kind,
 /// `apart` between a thing and what belongs to it, `far` between groups.
 enum Look {
-    static let width: CGFloat = 440
+    /// The sound's pane, and beside it the one for what plays and what it plays on.
+    static let sound: CGFloat = 440
+    static let side: CGFloat = 400
+    static let width = sound + side
     static let radius: CGFloat = 16
     static let inset: CGFloat = 32
     static let tight: CGFloat = 8
     static let near: CGFloat = 16
     static let apart: CGFloat = 32
     static let far: CGFloat = 56
+}
+
+/// The columns every row of the side pane keeps to.
+enum Column {
+    static let icon: CGFloat = 24, name: CGFloat = 100, percent: CGFloat = 36, end: CGFloat = 28, gap: CGFloat = 12
+}
+
+/// What the two panes stand on. It is behind the whole window, so it is there before the content when the window grows.
+struct PanelGround: View {
+    var body: some View {
+        HStack(spacing: 0) {
+            Color.ground.frame(width: Look.sound)
+            Color.ground.overlay(Color.ink.opacity(0.05)).frame(width: Look.side)
+        }
+    }
+}
+
+/// The line between two sections of a pane.
+struct Rule: View {
+    var body: some View { Rectangle().fill(Color.ink.opacity(0.14)).frame(height: 1).accessibilityHidden(true) }
 }
 
 /// A word that acts when clicked. Red while it is the choice, soft when it only leads away.
@@ -197,10 +220,14 @@ struct Wordmark: View {
             ctx.stroke(letters, with: .color(.ink), style: StrokeStyle(lineWidth: 34, lineCap: .round, lineJoin: .round))
             ctx.translateBy(x: 711, y: 102)
             ctx.scaleBy(x: 0.55, y: 0.55)
-            ctx.fill(Face.head, with: .color(.signal))
-            ctx.fill(Face.bud, with: .color(.ground))
-            for line in [FaceShape.eye, FaceShape.smile] {
-                ctx.stroke(Face.curve(line), with: .color(.ground), style: StrokeStyle(lineWidth: FaceShape.line * 1.8, lineCap: .round))
+            // Cut out, so either pane shows through.
+            ctx.drawLayer { head in
+                head.fill(Face.head, with: .color(.signal))
+                head.blendMode = .destinationOut
+                head.fill(Face.bud, with: .color(.black))
+                for line in [FaceShape.eye, FaceShape.smile] {
+                    head.stroke(Face.curve(line), with: .color(.black), style: StrokeStyle(lineWidth: FaceShape.line * 1.8, lineCap: .round))
+                }
             }
         }
         .frame(width: wide * scale, height: height)

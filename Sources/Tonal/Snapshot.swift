@@ -26,7 +26,8 @@ enum Snapshot {
             for dark in [true, false] {
                 let store = makeStore(needsPermission: name == "welcome")
                 prepare(store)
-                let host = NSHostingView(rootView: PanelView(selected: name == "bands" ? store.profile.tone.bands.last?.id : nil, naming: name == "sounds-new", picking: name.hasPrefix("sounds"), isAdding: name == "adding", thanked: name == "thanks" ? 5 : nil).environmentObject(store).environment(\.controlActiveState, .key).background(Color.ground))
+                if name.hasPrefix("sounds") { store.expanded = .sounds }
+                let host = NSHostingView(rootView: PanelView(selected: name == "bands" ? store.profile.tone.bands.last?.id : nil, naming: name == "sounds-new", isAdding: name == "adding", thanked: name == "thanks" ? 5 : nil).environmentObject(store).environment(\.controlActiveState, .key).background(alignment: .leading) { PanelGround() })
                 host.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
                 let window = NSWindow(contentRect: .init(origin: .init(x: -5000, y: -5000), size: host.fittingSize),
                                       styleMask: .borderless, backing: .buffered, defer: false)
@@ -110,16 +111,18 @@ enum Snapshot {
         let changes: [(String, PanelView, (Store) -> Void, ((Store) -> Void)?)] = [
             // Without a change of its own: a click, on the sound's name or on the plus.
             ("sounds", PanelView(), { _ in }, nil),
-            ("sounds-close", PanelView(picking: true), { _ in }, nil),
-            ("band", PanelView(picking: true), { _ in }, nil),
+            ("sounds-close", PanelView(), { $0.expanded = .sounds }, nil),
+            ("band", PanelView(), { $0.expanded = .sounds }, nil),
             ("band-open", PanelView(), { _ in }, nil),
+            ("output", PanelView(), { _ in }, { $0.expanded = .output }),
             ("headphones", PanelView(), { _ in }, { $0.expanded = .headphones }),
             ("open", PanelView(), { _ in }, { _ in }),
             ("splash", PanelView(isFirst: true), { _ in }, { _ in }),
             ("splash-welcome", PanelView(isFirst: true), { $0.settings.isWelcomed = false }, { _ in }),
+            ("welcome-end", PanelView(), { $0.settings.isWelcomed = false }, { s in withAnimation(Motion.reveal) { s.settings.isWelcomed = true; s.expanded = .sounds } }),
             ("thanks", PanelView(thanked: 5), { _ in }, { _ in }),
-            ("sound", PanelView(picking: true), { _ in }, { $0.pick(Preset.builtIn[1].following($0.profile.tone)) }),
-            ("pick", PanelView(picking: true), { _ in }, { s in withAnimation(Motion.swing) { s.pick(Preset.builtIn[1].following(s.profile.tone)) } }),
+            ("sound", PanelView(), { $0.expanded = .sounds }, { $0.pick(Preset.builtIn[1].following($0.profile.tone)) }),
+            ("pick", PanelView(), { $0.expanded = .sounds }, { s in withAnimation(Motion.swing) { s.pick(Preset.builtIn[1].following(s.profile.tone)) } }),
             ("tasting-end", PanelView(), { $0.startTasting() }, { $0.listening = .normal }),
             ("off", PanelView(), { _ in }, { $0.settings.enabled = false }),
             ("settings", PanelView(), { _ in }, { $0.expanded = .shortcuts }),
@@ -139,7 +142,7 @@ enum Snapshot {
             panel.isFilmed = true
             show(panel)
             if !isSeenFromStart { RunLoop.main.run(until: Date().addingTimeInterval(1)) }
-            let start = Date(), click = name.hasPrefix("band") ? CGPoint(x: 400, y: 94) : CGPoint(x: 180, y: 55)
+            let start = Date(), click = name.hasPrefix("band") ? CGPoint(x: 400, y: 118) : CGPoint(x: 180, y: 87)
             if let change { change(store) } else {
                 for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
                     NSEvent.mouseEvent(with: type, location: CGPoint(x: click.x, y: panel.frame.height - click.y), modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,

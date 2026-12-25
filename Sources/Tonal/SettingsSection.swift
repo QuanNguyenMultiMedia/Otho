@@ -31,7 +31,7 @@ struct SettingsSection: View {
         return HStack(spacing: 8) {
             Text(name)
             Spacer()
-            if store.takenShortcuts.contains(action) { Text("In use by another app").font(.otho(.small)).foregroundStyle(Color.alarm) }
+            if store.takenShortcuts.contains(action) { Text("Already in use").font(.otho(.small)).foregroundStyle(Color.alarm) }
             if shortcut != nil, recording != action {
                 Button { store.settings.shortcuts[action] = nil } label: { Image(systemName: "xmark").font(.system(size: 10, weight: .semibold)).frame(width: 24, height: 24) }
                     .buttonStyle(Press()).accessibilityLabel("Remove shortcut")

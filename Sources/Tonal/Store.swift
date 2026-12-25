@@ -24,6 +24,7 @@ struct AudioApp: Identifiable, Equatable {
 /// The one part of the panel that is open.
 enum Expansion: Equatable {
     case output
+    case sounds
     case shortcuts
     case headphones
     case tips
@@ -401,6 +402,7 @@ final class Store: ObservableObject {
     func panelClosed() {
         if case .tasting = listening { pausedTest = listening }
         listening = .normal
+        if expanded == .sounds { expanded = nil }
         if !rebuilding { error = standingProblem }
     }
 

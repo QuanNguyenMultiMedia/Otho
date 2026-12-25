@@ -179,11 +179,13 @@ private struct PanelFrame<Content: View>: View {
                 // It is told a moment late: growing, it goes ahead, so nothing is cut.
                 withAnimation(size.map { $0.height < new.height ? Motion.lead : Motion.reveal } ?? nil) { size = CGSize(width: new.width, height: min(new.height, room)) }
             }
+            // The welcome is one pane wide.
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
         .scrollBounceBehavior(.basedOnSize)
         .scrollIndicators((size?.height ?? 0) < room ? .never : .automatic)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(Color.ground)
+        .background(alignment: .leading) { PanelGround() }
         .modifier(Edge(size: size ?? .zero, onSize: onSize))
     }
 }

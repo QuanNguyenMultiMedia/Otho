@@ -1,27 +1,32 @@
 import SwiftUI
 import TonalCore
 
-/// Otho Microphone: its row in the panel, which opens in place.
-struct MicrophoneStrip: View {
+/// Otho Microphone in the list. Which microphone it listens to is said where it can be changed.
+struct MicrophoneRow: View {
+    @EnvironmentObject var store: Store
+
+    private var microphone: Microphone { store.microphone }
+    private var isOpen: Bool { store.expanded == .microphone || store.expanded == .voice }
+    private var value: String { !microphone.isInstalled ? "Not set up" : microphone.problem != nil ? "Off" : microphone.source == nil ? "None" : "On" }
+
+    var body: some View {
+        Button { store.expanded = isOpen ? nil : .microphone } label: { RowLabel(icon: .microphone, name: "Microphone", value: value, end: .opens(isOpen)) }
+            .buttonStyle(Press()).help(microphone.source?.name ?? value).accessibilityLabel("Microphone: \(value)")
+    }
+}
+
+/// Otho Microphone's part of the panel, opened from its row.
+struct MicrophoneSection: View {
     @EnvironmentObject var store: Store
     @State private var selected: UUID?
     @State private var picking = false
 
     private var microphone: Microphone { store.microphone }
-    private var isOpen: Bool { store.expanded == .microphone || store.expanded == .voice }
-    private var value: String { !microphone.isInstalled ? "Not set up" : microphone.problem == nil ? microphone.source?.name ?? "None" : "Off" }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            Button { store.expanded = isOpen ? nil : .microphone } label: { CellLabel(name: "Microphone", value: value, hasChevron: true, isOpen: isOpen) }
-                .buttonStyle(Press()).help(value).accessibilityLabel("Microphone: \(value)")
-            if isOpen {
-                VStack(alignment: .leading, spacing: 0) {
-                    problem
-                    if microphone.isInstalled { controls } else { setUp }
-                }
-                .padding(.top, Look.apart).transition(Motion.opening)
-            }
+            problem
+            if microphone.isInstalled { controls } else { setUp }
         }
     }
 

@@ -13,21 +13,17 @@ struct AppsList: View {
     }
 }
 
-/// The mixer's columns, shared by every row.
-private enum Column {
-    static let icon: CGFloat = 24, name: CGFloat = 100, percent: CGFloat = 36, curve: CGFloat = 28, gap: CGFloat = 12
-}
-
 /// The whole output's volume, over the apps that share it.
 private struct MasterRow: View {
     @Binding var volume: Double
 
     var body: some View {
         VStack(alignment: .leading, spacing: Look.tight) {
-            HStack(alignment: .firstTextBaseline) {
+            HStack(spacing: Column.gap) {
+                IconView(icon: .volume).frame(width: Column.icon)
                 Text("Volume")
                 Spacer()
-                Text(volume, format: .percent.precision(.fractionLength(0))).font(.otho(.display, bold: true))
+                Text(volume, format: .percent.precision(.fractionLength(0))).font(.otho(.lead, bold: true))
                     .contentTransition(.numericText(value: volume)).onTapGesture(count: 2) { withAnimation(Motion.swing) { volume = 1 } }
             }
             .accessibilityHidden(true)
@@ -71,7 +67,7 @@ struct AppRow: View {
                                 .frame(height: 20)
                         }
                     }
-                    .frame(width: Column.curve, height: Column.icon)
+                    .frame(width: Column.end, height: Column.icon)
                 }
                 .buttonStyle(Press())
                 .help("Equalizer")

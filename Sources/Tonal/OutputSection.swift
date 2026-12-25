@@ -7,7 +7,7 @@ struct OutputDevice: Identifiable, Equatable {
     let name: String
 }
 
-/// The output's name; opens in place into the device list and how the output places the two channels.
+/// Opened from the output's name above it: the device list and how the output places the two channels.
 struct OutputSection: View {
     @EnvironmentObject var store: Store
 
