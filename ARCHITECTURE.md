@@ -9,7 +9,7 @@ All apps → Core Audio process taps → a private aggregate device → `DSP` �
 
 `Sources/TonalCore`: pure logic, all of it tested. The iPhone app compiles it too.
 - `DSP.swift` the render path: strips → mix → output EQ → stage → limiter → fade. `FilterBank`, `Limiter`, `Loudness`, `Stage`
-- `EQ.swift` bands, presets, curves, ParametricEQ.txt. `SavedState.swift` everything remembered
+- `EQ.swift` bands, presets, curves, ParametricEQ.txt. `SavedState.swift` everything remembered. `Sound.swift` has `OutputProfile`: one sound per output, where a change by hand becomes that output's own "Custom"
 - `RouteRetry`, `RestRule` when a route is tried again and when it rests
 
 `Sources/Tonal`: the app.

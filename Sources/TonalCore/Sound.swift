@@ -3,6 +3,8 @@ import Foundation
 /// How one output device sounds.
 public struct OutputProfile: Codable, Hashable, Sendable {
     public var tone: Preset
+    /// The sound shaped by hand for this output, kept here while another one is on.
+    var setAside: Preset?
     /// Measured correction for the headphones on this output.
     public var correction: Preset?
     /// Result of the listening test on this output.
@@ -21,10 +23,43 @@ public struct OutputProfile: Codable, Hashable, Sendable {
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         tone = try c.decode(Preset.self, forKey: .tone)
+        setAside = try? c.decodeIfPresent(Preset.self, forKey: .setAside)
         correction = try c.decodeIfPresent(Preset.self, forKey: .correction)
         personal = try c.decodeIfPresent([Band].self, forKey: .personal)
         volume = try c.decode(Double.self, forKey: .volume)
         stage = try c.decodeIfPresent(StageSettings.self, forKey: .stage) ?? StageSettings()
+    }
+
+    /// What a sound is called once it was shaped by hand. No preset can take this name.
+    public static let customName = "Custom"
+
+    /// This output's own sound, whether or not it is on.
+    public var custom: Preset? { tone.name == Self.customName ? tone : setAside }
+
+    /// The curve was changed: from now on it is this output's own.
+    public mutating func shape(_ changed: Preset) {
+        guard !changed.sameSound(as: tone) else { return }
+        tone = changed
+        tone.name = Self.customName
+        setAside = nil
+    }
+
+    /// Another sound goes on. The output's own is kept.
+    public mutating func pick(_ sound: Preset) {
+        setAside = sound.name == Self.customName ? nil : custom
+        tone = sound
+    }
+
+    /// Back to the sounds of an earlier moment.
+    public mutating func takeSound(of past: OutputProfile) {
+        tone = past.tone
+        setAside = past.setAside
+    }
+
+    /// Before 1.5 a changed sound kept the name it started from.
+    public mutating func nameChangedSound(among presets: [Preset]) {
+        guard custom == nil, presets.last(where: { $0.name == tone.name })?.sameSound(as: tone) != true else { return }
+        tone.name = Self.customName
     }
 
     /// Everything under the tone curve.

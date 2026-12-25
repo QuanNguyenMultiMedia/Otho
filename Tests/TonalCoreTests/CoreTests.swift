@@ -156,6 +156,47 @@ final class CoreTests: XCTestCase {
         XCTAssertEqual(Preset.freeName("Desk", among: ["Flat", "Desk", "Desk 2"]), "Desk 3")
     }
 
+    func testEachOutputKeepsItsOwnSound() {
+        var p = OutputProfile(tone: Preset.builtIn[1])
+        XCTAssertNil(p.custom)
+        p.shape(p.tone)  // a click that changes nothing
+        XCTAssertEqual(p.tone.name, "Bass")
+        var changed = p.tone
+        changed.bands[0].gain = 9
+        p.shape(changed)
+        XCTAssertEqual(p.tone.name, OutputProfile.customName)
+        let before = p
+        p.pick(Preset.builtIn[2]); p.pick(Preset.builtIn[3])
+        XCTAssertEqual(p.tone.name, "Treble")
+        XCTAssertEqual(p.custom?.bands[0].gain, 9)
+        p.pick(p.custom!)
+        XCTAssertEqual(p, before)
+        // Undo brings back an own sound that a later change replaced.
+        p.pick(Preset.builtIn[2])
+        let picked = p
+        changed.bands[0].gain = -3
+        p.shape(changed)
+        XCTAssertEqual(p.custom?.bands[0].gain, -3)
+        p.takeSound(of: picked)
+        XCTAssertEqual(p, picked)
+    }
+
+    func testOldChangedSoundsBecomeTheOutputsOwn() throws {
+        var s = SavedState(), changed = Preset.builtIn[1], mine = Preset.builtIn[2]
+        changed.bands[0].gain = 9
+        mine.name = OutputProfile.customName
+        s.presets = [mine]
+        s.outputs = ["a": OutputProfile(tone: changed), "b": OutputProfile(tone: Preset.builtIn[1]), "c": OutputProfile()]
+        s.nameCustomSounds()
+        XCTAssertEqual(s.presets.map(\.name), ["Custom 2"])
+        XCTAssertEqual(s.outputs.mapValues(\.tone.name), ["a": "Custom", "b": "Bass", "c": "Flat"])
+        s.outputs["a"]!.pick(.flat)
+        XCTAssertEqual(try JSONDecoder().decode(SavedState.self, from: JSONEncoder().encode(s)), s)
+        let once = s
+        s.nameCustomSounds()
+        XCTAssertEqual(s, once)
+    }
+
     func testVersions() {
         XCTAssertTrue(Version.isNewer("v1.10", than: "1.9"))
         XCTAssertTrue(Version.isNewer("v1.2.1", than: "1.2"))

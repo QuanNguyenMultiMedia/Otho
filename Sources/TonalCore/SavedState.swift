@@ -71,6 +71,15 @@ public struct SavedState: Codable, Equatable, Sendable {
         return s
     }
 
+    /// Settings from before 1.5, where a changed sound had no name of its own and a preset could be called anything.
+    public mutating func nameCustomSounds() {
+        if let i = presets.firstIndex(where: { $0.name == OutputProfile.customName }) {
+            presets[i].name = Preset.freeName(OutputProfile.customName, among: presets.map(\.name))
+        }
+        let known = Preset.builtIn + presets
+        outputs = outputs.mapValues { var p = $0; p.nameChangedSound(among: known); return p }
+    }
+
     /// Keeps the last good settings when these can't be written.
     public func save(to defaults: UserDefaults) {
         guard let data = try? JSONEncoder().encode(self) else { return }
@@ -115,6 +124,7 @@ private extension OutputProfile {
     var inRange: OutputProfile {
         var p = self
         p.tone = tone.inRange
+        p.setAside = setAside?.inRange
         p.correction = correction?.inRange
         p.personal = personal?.map(\.inRange)
         p.volume = volume.within(0...2)

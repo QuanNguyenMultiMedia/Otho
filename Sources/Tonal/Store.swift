@@ -43,7 +43,7 @@ final class Store: ObservableObject {
     @Published private(set) var takenShortcuts: [ShortcutAction] = []
     var recordingShortcut = false { didSet { if recordingShortcut != oldValue { registerShortcuts() } } }
     private let hotkeys = Hotkeys()
-    @Published private(set) var outputName = ""
+    @Published var outputName = ""
     @Published var listening = Listening.normal { didSet { if listening != oldValue { push() } } }
     @Published var expanded: Expansion?
     @Published private(set) var faulted = false
@@ -68,6 +68,7 @@ final class Store: ObservableObject {
         isLive = Self.isOnlyCopy()
         let first = CA.defaultOutputDevice
         settings = SavedState.load(from: .standard, currentOutput: CA.getString(first, kAudioDevicePropertyDeviceUID) ?? "")
+        settings.nameCustomSounds()
         Log.info("launch v\(Bundle.main.infoDictionary?["CFBundleShortVersionString"] ?? "?") live=\(isLive) eq=\(settings.enabled) " +
                  "levels=\(settings.levels) ducks=\(settings.ducks) outputs=\(settings.outputs.count) apps=\(settings.apps.mapValues(\.volume))")
         unsaved = true  // settles settings migrated from 1.0 on the output they were migrated to
@@ -228,8 +229,12 @@ final class Store: ObservableObject {
         (Preset.builtIn + settings.presets).last { $0.name == p.name }.map { !$0.sameSound(as: p) } ?? false
     }
 
-    func savePreset(as typed: String) {
-        let name = typed.trimmingCharacters(in: .whitespacesAndNewlines)
+    /// The curve was changed by hand.
+    func shape(_ p: Preset) { profile.shape(p) }
+
+    func pick(_ p: Preset) { profile.pick(p) }
+
+    private func savePreset(as name: String) {
         guard !name.isEmpty else { return }
         var p = profile.tone
         p.name = name
@@ -240,7 +245,7 @@ final class Store: ObservableObject {
 
     /// Never writes over another sound: a name that is taken gets a number.
     func addPreset(named typed: String) {
-        savePreset(as: Preset.freeName(typed.trimmingCharacters(in: .whitespacesAndNewlines), among: (Preset.builtIn + settings.presets).map(\.name)))
+        savePreset(as: Preset.freeName(typed.trimmingCharacters(in: .whitespacesAndNewlines), among: [OutputProfile.customName] + (Preset.builtIn + settings.presets).map(\.name)))
     }
 
     /// The curve stays on; only its place in the menu goes.
@@ -248,15 +253,15 @@ final class Store: ObservableObject {
 
     // MARK: Undo
 
-    private var undone: [Preset] = []
-    private var history: [(output: String, tone: Preset)] = []
+    private var undone: [OutputProfile] = []
+    private var history: [(output: String, was: OutputProfile)] = []
     private var editedAt = Date.distantPast
     private var stepping = false
 
     /// One step per drag or pick, not one per mouse move.
     private func remember(_ old: SavedState) {
-        guard !stepping, let was = old.outputs[outputUID]?.tone ?? (settings.outputs[outputUID] == nil ? nil : .flat),
-              was != profile.tone else { return }
+        guard !stepping, let was = old.outputs[outputUID] ?? (settings.outputs[outputUID] == nil ? nil : OutputProfile()),
+              was.tone != profile.tone else { return }
         if Date().timeIntervalSince(editedAt) > 0.5 { history = history.suffix(99) + [(outputUID, was)] }
         editedAt = Date()
         undone = []
@@ -264,19 +269,20 @@ final class Store: ObservableObject {
 
     func undo() {
         guard let i = history.lastIndex(where: { $0.output == outputUID }) else { return }
-        undone.append(profile.tone)
-        step(to: history.remove(at: i).tone)
+        undone.append(profile)
+        step(to: history.remove(at: i).was)
     }
 
     func redo() {
-        guard let tone = undone.popLast() else { return }
-        history.append((outputUID, profile.tone))
-        step(to: tone)
+        guard let next = undone.popLast() else { return }
+        history.append((outputUID, profile))
+        step(to: next)
     }
 
-    private func step(to tone: Preset) {
+    /// The sound alone: the volume and the headphones stay as they are.
+    private func step(to past: OutputProfile) {
         stepping = true
-        profile.tone = tone
+        profile.takeSound(of: past)
         stepping = false
         editedAt = .distantPast
     }
@@ -304,14 +310,14 @@ final class Store: ObservableObject {
 
     func importPreset() {
         guard let p = readPreset() else { return }
-        profile.tone = p
-        savePreset(as: p.name)
+        pick(p)
+        savePreset(as: p.name == OutputProfile.customName ? "\(p.name) 2" : p.name)
     }
 
     func exportPreset(_ p: Preset) {
         let panel = NSSavePanel()
         panel.allowedContentTypes = [.plainText]
-        panel.nameFieldStringValue = "\(p.name) ParametricEQ.txt"
+        panel.nameFieldStringValue = "\(p.name == OutputProfile.customName ? outputName : p.name) ParametricEQ.txt"
         NSApp.activate(ignoringOtherApps: true)
         guard panel.runModal() == .OK, let url = panel.url else { return }
         do { try p.parametricText.write(to: url, atomically: true, encoding: .utf8) } catch { self.error = Problem(error.localizedDescription) }
@@ -332,9 +338,9 @@ final class Store: ObservableObject {
         case .toggle: if pressed { settings.enabled.toggle() }
         case .nextPreset:
             guard pressed else { return }
-            let all = Preset.builtIn + settings.presets
+            let all = Preset.builtIn + (profile.custom.map { [$0] } ?? []) + settings.presets
             let i = all.lastIndex { $0.name == profile.tone.name } ?? -1
-            profile.tone = all[(i + 1) % all.count].following(profile.tone)
+            pick(all[(i + 1) % all.count].following(profile.tone))
         case .original:
             // The listening test has its own comparison.
             if pressed, listening == .normal, settings.enabled { listening = .original }

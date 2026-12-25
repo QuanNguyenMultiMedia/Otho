@@ -306,9 +306,6 @@ struct AddPointButton: View {
     }
 }
 
-/// The preset being named: the sound that is on, in the head, or a new one, in its place among the sounds.
-enum Naming { case current, new }
-
 /// The preset's name, the curve, and the numbers of the selected band.
 struct ToneEditor: View {
     @EnvironmentObject var store: Store
@@ -321,17 +318,19 @@ struct ToneEditor: View {
     /// True while the sounds are laid out under the name. They stay while a band is selected, so the curve never moves under the pointer.
     @Binding var picking: Bool
     var onImport: (() -> Void)?
-    /// Set for the master curve, which adds its head and words.
-    var naming: Binding<Naming?>?
+    /// Set for the output's curve, which adds the head, the output's name and new presets. True while one is being named.
+    var naming: Binding<Bool>?
+    /// Another sound was picked, where that differs from changing the curve.
+    var onPick: ((Preset) -> Void)?
     @State var isAdding = false
     let onChange: (Preset) -> Void
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: Look.apart * 0.75) {
-                if let naming {
+                if naming != nil {
                     EqualizerButton()
-                    if naming.wrappedValue == .current { PresetName(tone: tone, naming: naming) } else { title(naming) }
+                    title
                 } else {
                     menu
                     Spacer(minLength: 0)
@@ -342,7 +341,7 @@ struct ToneEditor: View {
             if picking {
                 SoundPicker(tone: tone, onImport: onImport, naming: naming) { next in
                     // The curve swings over to the new sound.
-                    withAnimation(Motion.swing) { onChange(next.following(tone)) }
+                    withAnimation(Motion.swing) { (onPick ?? onChange)(next.following(tone)) }
                     selected = nil
                 }
                 // Its room comes and goes in one piece: a gap that grew would send the window a new height at every step.
@@ -358,12 +357,11 @@ struct ToneEditor: View {
         }
     }
 
-    private func title(_ naming: Binding<Naming?>) -> some View {
+    private var title: some View {
         VStack(alignment: .leading, spacing: Look.tight) {
             menu
             HStack(spacing: Look.apart) {
                 CompareButton()
-                Button("Save") { naming.wrappedValue = .current }.buttonStyle(Word()).accessibilityLabel("Save as preset")
                 Spacer(minLength: 0)
                 AddPointButton(tone: tone, selected: $selected, isAdding: $isAdding, onChange: onChange)
             }
@@ -377,54 +375,26 @@ struct ToneEditor: View {
             .foregroundStyle(store.settings.enabled ? Color.signal : .soft)
     }
 
-    /// The sound's name, which opens the others.
+    /// The sound's name, which opens the others. The output's own curve stands under the output's name: a change there saves itself,
+    /// so only an app's curve is ever marked as changed.
     private var menu: some View {
-        let isMain = naming != nil, isEdited = store.isEdited(tone), step: Font.Step = isMain ? .display : .lead
+        let isMain = naming != nil, isEdited = !isMain && store.isEdited(tone)
         return Button {
             picking.toggle()
         } label: {
-            HStack(spacing: Look.tight) {
-                // Only the panel's own sound may take a second line.
-                (Text(tone.name) + (isEdited ? mark(over: step) : Text(""))).font(.otho(step, bold: true)).lineLimit(isMain ? 2 : 1).minimumScaleFactor(isMain ? 0.7 : 1).multilineTextAlignment(.leading)
-                    .turns(with: tone.name)
-                Image(systemName: "chevron.down").font(.system(size: 11, weight: .semibold)).foregroundStyle(Color.soft)
-                    .rotationEffect(.degrees(picking ? 180 : 0)).accessibilityHidden(true)
-            }
-        }
-        .buttonStyle(Press()).help(isEdited ? "Edited" : "").accessibilityLabel("Sound: \(tone.name)\(isEdited ? ", edited" : "")").accessibilityHint(picking ? "Closes the sounds" : "Shows the sounds")
-    }
-}
-
-private struct PresetName: View {
-    @EnvironmentObject var store: Store
-    let tone: Preset
-    @Binding var naming: Naming?
-    @State private var name = ""
-    @FocusState private var isFocused: Bool
-
-    private var isBlank: Bool { name.allSatisfy(\.isWhitespace) }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: Look.tight) {
-            // The name's own line holds the height, so the panel stays put while it is typed.
-            Text(" ").font(.otho(.display, bold: true)).frame(maxWidth: .infinity)
-                .overlay {
-                    TextField("Preset name", text: $name).textFieldStyle(.plain).font(.otho(.display, bold: true)).onSubmit(commit)
-                        .focused($isFocused).task { name = tone.name; isFocused = true }
+            VStack(alignment: .leading, spacing: Look.tight) {
+                if isMain {
+                    Text(store.outputName).font(.otho(.display, bold: true)).lineLimit(2).minimumScaleFactor(0.7).multilineTextAlignment(.leading)
+                        .turns(with: store.outputName)
                 }
-                .overlay(alignment: .bottom) { Color.ink.frame(height: 1) }
-            HStack(spacing: Look.apart) {
-                Button("Save", action: commit).buttonStyle(Word(chosen: true)).disabled(isBlank)
-                Button("Cancel") { naming = nil }.buttonStyle(Word(quiet: true))
+                HStack(spacing: Look.tight) {
+                    (Text(tone.name) + (isEdited ? mark(over: .lead) : Text(""))).font(.otho(.lead, bold: !isMain)).lineLimit(1).turns(with: tone.name)
+                    Image(systemName: "chevron.down").font(.system(size: 11, weight: .semibold)).foregroundStyle(Color.soft)
+                        .rotationEffect(.degrees(picking ? 180 : 0)).accessibilityHidden(true)
+                }
             }
-            .frame(height: 28)
         }
-    }
-
-    private func commit() {
-        guard !isBlank else { return }
-        store.savePreset(as: name)
-        naming = nil
+        .buttonStyle(Press()).help(isEdited ? "Edited" : "").accessibilityLabel("\(isMain ? "\(store.outputName), sound" : "Sound"): \(tone.name)\(isEdited ? ", edited" : "")").accessibilityHint(picking ? "Closes the sounds" : "Shows the sounds")
     }
 }
 
@@ -434,16 +404,18 @@ struct SoundPicker: View {
     let tone: Preset
     var onImport: (() -> Void)?
     /// Set where a preset can be added.
-    var naming: Binding<Naming?>?
+    var naming: Binding<Bool>?
     let onPick: (Preset) -> Void
 
     private var saved: [Preset] { store.settings.presets }
+    /// The output's own sound comes before the saved ones.
+    private var own: [Preset] { naming == nil ? [] : store.profile.custom.map { [$0] } ?? [] }
 
     var body: some View {
         VStack(alignment: .leading, spacing: Look.apart) {
             // A saved sound takes the place of a built-in one with its name.
             grid(Preset.builtIn.filter { sound in !saved.contains { $0.name == sound.name } })
-            if !saved.isEmpty || naming != nil { grid(saved, adds: naming) }
+            if !saved.isEmpty || naming != nil { grid(own + saved, adds: naming) }
             HStack(spacing: Look.apart) {
                 if let onImport { Button("Import file…", action: onImport) }
                 Button("Export…") { store.exportPreset(tone) }
@@ -455,10 +427,10 @@ struct SoundPicker: View {
             .buttonStyle(Word(quiet: true))
         }
         // Closing the sounds puts a half-typed name away too.
-        .onDisappear { if naming?.wrappedValue == .new { naming?.wrappedValue = nil } }
+        .onDisappear { naming?.wrappedValue = false }
     }
 
-    private func grid(_ sounds: [Preset], adds naming: Binding<Naming?>? = nil) -> some View {
+    private func grid(_ sounds: [Preset], adds naming: Binding<Bool>? = nil) -> some View {
         LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: Look.near, alignment: .topLeading), count: 3), alignment: .leading, spacing: Look.apart) {
             ForEach(Array(sounds.enumerated()), id: \.element.name) { i, sound in
                 SoundTile(sound: sound, order: i, isChosen: sound.name == tone.name) { onPick(sound) }
@@ -474,7 +446,7 @@ private struct NewPresetTile: View {
     @EnvironmentObject var store: Store
     let tone: Preset
     let order: Int
-    @Binding var naming: Naming?
+    @Binding var naming: Bool
     @State private var name = ""
     @State private var isOver = false
     @State private var isUp = false
@@ -484,13 +456,13 @@ private struct NewPresetTile: View {
 
     var body: some View {
         Group {
-            if naming == .new { field } else { plus }
+            if naming { field } else { plus }
         }
         .transition(.opacity)
     }
 
     private var plus: some View {
-        Button { naming = .new } label: {
+        Button { naming = true } label: {
             VStack(alignment: .leading, spacing: Look.tight) {
                 Plus().stroke(isOver ? Color.ink : .soft, style: .init(lineWidth: 2, lineCap: .round)).aspectRatio(1, contentMode: .fit)
                     .padding(.vertical, Look.near).frame(height: 48).grows(isUp, order: order)
@@ -508,12 +480,12 @@ private struct NewPresetTile: View {
         VStack(alignment: .leading, spacing: Look.tight) {
             ResponseMark(bands: tone.bands, range: 10, color: .signal, line: 0, blur: 6, isForm: true).frame(height: 48)
             TextField("Name", text: $name).textFieldStyle(.plain).font(.otho(.body, bold: true)).onSubmit(commit)
-                .focused($isFocused).task { name = ""; isFocused = true }.onExitCommand { naming = nil }
+                .focused($isFocused).task { name = ""; isFocused = true }.onExitCommand { naming = false }
                 .accessibilityLabel("Preset name")
                 .overlay(alignment: .bottom) { Color.ink.frame(height: 1).offset(y: 3) }
             HStack(spacing: Look.near) {
                 Button("Save", action: commit).buttonStyle(Word(chosen: true)).disabled(isBlank)
-                Button("Cancel") { naming = nil }.buttonStyle(Word(quiet: true))
+                Button("Cancel") { naming = false }.buttonStyle(Word(quiet: true))
             }
             .fixedSize().frame(minHeight: 28)
         }
@@ -522,7 +494,7 @@ private struct NewPresetTile: View {
     private func commit() {
         guard !isBlank else { return }
         store.addPreset(named: name)
-        naming = nil
+        naming = false
     }
 }
 

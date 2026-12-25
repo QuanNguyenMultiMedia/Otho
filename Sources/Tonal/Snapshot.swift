@@ -19,7 +19,7 @@ enum Snapshot {
             for dark in [true, false] {
                 let store = makeStore(needsPermission: name == "welcome")
                 prepare(store)
-                let host = NSHostingView(rootView: PanelView(selected: name == "bands" ? store.profile.tone.bands.last?.id : nil, naming: name == "naming" ? .current : name == "sounds-new" ? .new : nil, picking: name.hasPrefix("sounds"), isAdding: name == "adding", thanked: name == "thanks" ? 5 : nil).environmentObject(store).environment(\.controlActiveState, .key).background(Color.ground))
+                let host = NSHostingView(rootView: PanelView(selected: name == "bands" ? store.profile.tone.bands.last?.id : nil, naming: name == "sounds-new", picking: name.hasPrefix("sounds"), isAdding: name == "adding", thanked: name == "thanks" ? 5 : nil).environmentObject(store).environment(\.controlActiveState, .key).background(Color.ground))
                 host.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
                 let window = NSWindow(contentRect: .init(origin: .init(x: -5000, y: -5000), size: host.fittingSize),
                                       styleMask: .borderless, backing: .buffered, defer: false)
@@ -111,8 +111,8 @@ enum Snapshot {
             ("splash", PanelView(isFirst: true), { _ in }, { _ in }),
             ("splash-welcome", PanelView(isFirst: true), { $0.settings.isWelcomed = false }, { _ in }),
             ("thanks", PanelView(thanked: 5), { _ in }, { _ in }),
-            ("sound", PanelView(picking: true), { _ in }, { $0.profile.tone = Preset.builtIn[1].following($0.profile.tone) }),
-            ("pick", PanelView(picking: true), { _ in }, { s in withAnimation(Motion.swing) { s.profile.tone = Preset.builtIn[1].following(s.profile.tone) } }),
+            ("sound", PanelView(picking: true), { _ in }, { $0.pick(Preset.builtIn[1].following($0.profile.tone)) }),
+            ("pick", PanelView(picking: true), { _ in }, { s in withAnimation(Motion.swing) { s.pick(Preset.builtIn[1].following(s.profile.tone)) } }),
             ("tasting-end", PanelView(), { $0.startTasting() }, { $0.listening = .normal }),
             ("off", PanelView(), { _ in }, { $0.settings.enabled = false }),
             ("settings", PanelView(), { _ in }, { $0.expanded = .shortcuts }),
@@ -152,16 +152,14 @@ enum Snapshot {
     private static let states: [(String, (Store) -> Void)] = [
         ("panel", { _ in }),
         ("long", { s in
+            s.outputName = "LG UltraFine Display Audio"
             s.profile.tone.name = "Tangzu Wan'er (Emerald)"
             s.apps.append(AudioApp(key: "systemsoundserverd", name: "System sounds", icon: NSWorkspace.shared.icon(forFile: "/System/Applications/System Settings.app"), processes: [1], isPlaying: true, isCall: false))
         }),
-        ("edited", { $0.profile.tone.bands[2].gain += 3 }),
-        ("edited-long", { s in
-            var long = s.profile.correction!
-            long.name = "Tangzu Wan'er (Emerald)"
-            s.settings.presets = [long]
-            long.bands[2].gain += 3
-            s.profile.tone = long
+        ("edited", { s in
+            var p = s.profile.tone
+            p.bands[2].gain += 3
+            s.shape(p)
             s.settings.apps["com.apple.Music"]?.tone?.bands[0].gain += 2
             s.expanded = .app("com.apple.Music")
         }),
@@ -170,11 +168,13 @@ enum Snapshot {
             var warm = Preset.builtIn[1], long = s.profile.correction!
             warm.name = "Warm"; long.name = "Tangzu Wan'er (Emerald)"
             s.settings.presets = [warm, long]
-            s.profile.tone = long
+            var own = s.profile.tone
+            own.bands[2].gain += 3
+            s.shape(own)
+            s.pick(long)
         }),
         ("adding", { _ in }),
         ("off", { $0.settings.enabled = false }),
-        ("naming", { _ in }),
         ("sounds-new", { s in
             var warm = Preset.builtIn[1]
             warm.name = "Warm"
