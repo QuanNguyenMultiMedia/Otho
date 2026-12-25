@@ -89,12 +89,13 @@ struct CurvePlot: View, Animatable {
                     abs(Curve.response(Curve.heard(notchless(foundation), in: ear), at: band.frequency)))
             }.max() ?? 0
         }.max() ?? 0
-        // A boost or a dip can still be growing where the form leaves the screen.
-        let ends = [10, Curve.referenceRate * 0.49].flatMap { place in
+        // A boost or a dip can still be growing where the form leaves the screen, and a sharp shelf peaks beside its own frequency.
+        let top = Curve.referenceRate * 0.49, places = (0...48).map { 10 * pow(top / 10, Double($0) / 48) }
+        let anywhere = places.flatMap { place in
             [Channel.left, .right].flatMap { ear in [tone, foundation].map { abs(Curve.response(Curve.heard($0.filter { $0.kind.hasGain }, in: ear), at: place)) } }
         }.max() ?? 0
         // Below a steep cut the curve has no floor; it runs off the bottom instead of flattening the rest.
-        return min(max(9, peak + 3, ends + 1), Preset.gainLimit + 3)
+        return min(max(9, peak + 3, anywhere + 1), Preset.gainLimit + 3)
     }
 
     nonisolated var animatableData: Samples {
