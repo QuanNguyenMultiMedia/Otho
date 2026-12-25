@@ -12,6 +12,13 @@ enum Snapshot {
         if let i = args.firstIndex(of: "--motion"), i + 1 < args.count { MainActor.assumeIsolated { film(to: URL(fileURLWithPath: args[i + 1]), only: i + 2 < args.count ? args[i + 2] : nil) } }
     }
 
+    /// Shows a window off the screen. Mission Control would zoom out until it fits, so it is told to leave it alone.
+    /// Not `.transient`: Mission Control hides those, and the picture comes out blank.
+    private static func show(_ window: NSWindow) {
+        window.collectionBehavior = [.canJoinAllSpaces, .stationary, .ignoresCycle]
+        window.orderFrontRegardless()
+    }
+
     /// `--snapshot <folder> [name]`: a picture of every state of the panel, or of those whose name starts so.
     private static func render(to folder: URL, only: String?) {
         _ = NSApplication.shared
@@ -25,7 +32,7 @@ enum Snapshot {
                                       styleMask: .borderless, backing: .buffered, defer: false)
                 window.appearance = host.appearance
                 window.contentView = host
-                window.orderFrontRegardless()
+                show(window)
                 RunLoop.main.run(until: Date().addingTimeInterval(1.6))   // the form has stood up
                 window.setContentSize(host.fittingSize)
                 RunLoop.main.run(until: Date().addingTimeInterval(0.1))
@@ -72,7 +79,7 @@ enum Snapshot {
         let store = makeStore(), room = NSRect(x: -6000, y: -6000, width: 2000, height: 1600)
         let panel = StatusPanel.makePanel(store: store, left: room.minX, top: room.maxY, room: room)
         panel.isFilmed = true
-        panel.orderFrontRegardless()
+        show(panel)
         RunLoop.main.run(until: Date().addingTimeInterval(1))
         var failed = false
         func press(_ name: String, _ code: UInt16, _ text: String, _ flags: NSEvent.ModifierFlags = [], _ isRight: (_ old: [Band], _ new: [Band]) -> Bool) {
@@ -130,7 +137,7 @@ enum Snapshot {
             let room = NSRect(x: -6000, y: -6000, width: 2000, height: 1600)
             let panel = StatusPanel.makePanel(store: store, left: room.minX, top: room.maxY, room: room, content: view)
             panel.isFilmed = true
-            panel.orderFrontRegardless()
+            show(panel)
             if !isSeenFromStart { RunLoop.main.run(until: Date().addingTimeInterval(1)) }
             let start = Date(), click = name.hasPrefix("band") ? CGPoint(x: 400, y: 94) : CGPoint(x: 180, y: 55)
             if let change { change(store) } else {
