@@ -131,20 +131,21 @@ struct PanelView: View {
                 SettingsSection().padding(.bottom, Look.far).transition(Motion.opening)
             }
             if store.expanded == .tips {
-                tips().padding(.bottom, Look.far).transition(Motion.opening)
+                tips(close: ("Close", { store.expanded = nil })).padding(.bottom, Look.far).transition(Motion.opening)
             }
             HStack(alignment: .lastTextBaseline, spacing: Look.apart) {
                 Wordmark(height: 22)
                 Spacer()
                 if let update = store.update { Link("Get \(update)", destination: UpdateCheck.page).foregroundStyle(Color.signal).font(.otho(.body, bold: true)) }
-                Button(store.expanded == .shortcuts ? "Done" : "Settings") { store.expanded = store.expanded == .shortcuts ? nil : .shortcuts }
-                    .contentTransition(.opacity)
-                Button(store.expanded == .tips ? "Close" : "Donate") {
+                // The names stay; the one that is open stands out, and closes when it is clicked again.
+                Button("Settings") { store.expanded = store.expanded == .shortcuts ? nil : .shortcuts }
+                    .buttonStyle(Word(quiet: store.expanded != .shortcuts)).accessibilityAddTraits(store.expanded == .shortcuts ? .isSelected : [])
+                Button("Donate") {
                     store.expanded = store.expanded == .tips ? nil : .tips
                     // Otho's own question at the top is the same one.
                     if asksDonation { store.settings.donationAsk.answer() }
                 }
-                .contentTransition(.opacity)
+                .buttonStyle(Word(quiet: store.expanded != .tips)).accessibilityAddTraits(store.expanded == .tips ? .isSelected : [])
                 Button("Quit") { NSApp.terminate(nil) }
             }
             .buttonStyle(Word(quiet: true))
