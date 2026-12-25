@@ -35,7 +35,7 @@ The microphone is the other way round and needs one: the real microphone → `Vo
 - `./check.sh <folder> [name]` tests, the driver, keyboard, and pictures of the panel in dark and light. Run it before every commit
 - `Otho --motion <folder> [name]` films a change, a picture every 50 ms (debug binary, after `shader.sh`)
 - `./install.sh` builds, signs, replaces and reopens /Applications/Otho.app
-- `./package.sh` builds `build/Otho.zip` for a release and stops if it holds a path or name from this Mac
+- `./package.sh` builds `build/Otho.zip` for a release and stops if it holds a path or name from this Mac. With `--notarize` it is signed with the Developer ID and sent to Apple, which needs the certificate and a saved sign-in
 
 A new state of the panel gets an entry in `states` in `Snapshot.swift`.
 
