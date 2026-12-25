@@ -34,8 +34,10 @@ struct TipOption: Identifiable, Equatable {
 
 /// The tips as bells, each as high as its amount.
 struct TipSection: View {
+    static let purpose = "Tips help me maintain it and pay for the subscriptions, hardware and services that keep it alive."
+
     var title = "Otho is free"
-    var line = "Tips pay for the work on it."
+    var line = Self.purpose
     let options: [TipOption]
     let give: (TipOption) -> Void
     let close: (name: String, action: () -> Void)?
@@ -44,13 +46,13 @@ struct TipSection: View {
     var body: some View {
         let top = options.map(\.amount).max() ?? 1
         VStack(alignment: .leading, spacing: Look.near) {
-            HStack(alignment: .firstTextBaseline, spacing: Look.near) {
-                VStack(alignment: .leading, spacing: Look.tight) {
+            VStack(alignment: .leading, spacing: Look.tight) {
+                HStack(alignment: .firstTextBaseline, spacing: Look.near) {
                     Text(title).font(.otho(.lead, bold: true)).lineLimit(1).minimumScaleFactor(0.7)
-                    Text(line).font(.otho(.body)).foregroundStyle(Color.soft).turns(with: line)
+                    Spacer(minLength: 0)
+                    if let close { Button(close.name, action: close.action).buttonStyle(Word(quiet: true)).fixedSize() }
                 }
-                Spacer(minLength: 0)
-                if let close { Button(close.name, action: close.action).buttonStyle(Word(quiet: true)).fixedSize() }
+                Text(line).font(.otho(.body)).lineSpacing(4).foregroundStyle(Color.soft).fixedSize(horizontal: false, vertical: true).turns(with: line)
             }
             HStack(alignment: .bottom, spacing: Look.near) {
                 ForEach(Array(options.enumerated()), id: \.element.id) { order, option in

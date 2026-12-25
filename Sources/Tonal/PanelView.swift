@@ -104,7 +104,7 @@ struct PanelView: View {
 
     private func tips(close: (String, () -> Void)? = nil) -> some View {
         let given = store.settings.donationAsk.given
-        return TipSection(title: given > 0 ? "Thank you" : "Otho is free", line: given > 0 ? "You have tipped $\(given)." : "Tips pay for the work on it.",
+        return TipSection(title: given > 0 ? "Thank you" : "Otho is free", line: given > 0 ? "You have tipped $\(given)." : TipSection.purpose,
                           options: Donations.options, give: { option in
             store.settings.donationAsk.leave(for: Int(option.amount))
             if store.expanded == .tips { store.expanded = nil }
