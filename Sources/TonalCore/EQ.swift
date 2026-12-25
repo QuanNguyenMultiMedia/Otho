@@ -93,6 +93,14 @@ public struct Preset: Codable, Hashable, Identifiable, Sendable {
         return next
     }
 
+    /// `name`, or the first of "name 2", "name 3" and so on that no other sound has.
+    public static func freeName(_ name: String, among taken: [String]) -> String {
+        guard taken.contains(name) else { return name }
+        var n = 2
+        while taken.contains("\(name) \(n)") { n += 1 }
+        return "\(name) \(n)"
+    }
+
     public func sameSound(as other: Preset) -> Bool {
         bands.count == other.bands.count && zip(bands, other.bands).allSatisfy { $0.sameSound(as: $1) }
     }

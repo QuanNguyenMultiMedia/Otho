@@ -18,7 +18,7 @@ enum Snapshot {
             for dark in [true, false] {
                 let store = makeStore(needsPermission: name == "welcome")
                 prepare(store)
-                let host = NSHostingView(rootView: PanelView(selected: name == "bands" ? store.profile.tone.bands.last?.id : nil, naming: name == "naming", picking: name == "sounds", isAdding: name == "adding", thanked: name == "thanks" ? 5 : nil).environmentObject(store).environment(\.controlActiveState, .key).background(Color.ground))
+                let host = NSHostingView(rootView: PanelView(selected: name == "bands" ? store.profile.tone.bands.last?.id : nil, naming: name == "naming" ? .current : name == "sounds-new" ? .new : nil, picking: name.hasPrefix("sounds"), isAdding: name == "adding", thanked: name == "thanks" ? 5 : nil).environmentObject(store).environment(\.controlActiveState, .key).background(Color.ground))
                 host.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
                 let window = NSWindow(contentRect: .init(origin: .init(x: -5000, y: -5000), size: host.fittingSize),
                                       styleMask: .borderless, backing: .buffered, defer: false)
@@ -171,6 +171,11 @@ enum Snapshot {
         ("adding", { _ in }),
         ("off", { $0.settings.enabled = false }),
         ("naming", { _ in }),
+        ("sounds-new", { s in
+            var warm = Preset.builtIn[1]
+            warm.name = "Warm"
+            s.settings.presets = [warm]
+        }),
         ("output", { $0.expanded = .output; $0.profile.stage.crossfeed = true }),
         ("shortcuts", { $0.settings.shortcuts[.toggle] = Shortcut(keyCode: 14, modifiers: 0, label: "⌃⌥E"); $0.expanded = .shortcuts }),
         ("bands", { s in

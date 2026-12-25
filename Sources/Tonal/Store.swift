@@ -238,6 +238,11 @@ final class Store: ObservableObject {
         profile.tone = p
     }
 
+    /// Never writes over another sound: a name that is taken gets a number.
+    func addPreset(named typed: String) {
+        savePreset(as: Preset.freeName(typed.trimmingCharacters(in: .whitespacesAndNewlines), among: (Preset.builtIn + settings.presets).map(\.name)))
+    }
+
     /// The curve stays on; only its place in the menu goes.
     func deletePreset(_ name: String) { settings.presets.removeAll { $0.name == name } }
 

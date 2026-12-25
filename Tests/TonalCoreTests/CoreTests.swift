@@ -151,6 +151,11 @@ final class CoreTests: XCTestCase {
         }
     }
 
+    func testANewPresetNeverTakesAnotherOnesName() {
+        XCTAssertEqual(Preset.freeName("Desk", among: ["Flat"]), "Desk")
+        XCTAssertEqual(Preset.freeName("Desk", among: ["Flat", "Desk", "Desk 2"]), "Desk 3")
+    }
+
     func testVersions() {
         XCTAssertTrue(Version.isNewer("v1.10", than: "1.9"))
         XCTAssertTrue(Version.isNewer("v1.2.1", than: "1.2"))

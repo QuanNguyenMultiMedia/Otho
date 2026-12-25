@@ -4,7 +4,7 @@ import TonalCore
 struct PanelView: View {
     @EnvironmentObject var store: Store
     @State var selected: UUID?
-    @State var naming = false
+    @State var naming: Naming?
     @State var picking = false
     var isAdding = false
     /// The tip that was just made, until its thanks are put away.
@@ -35,7 +35,7 @@ struct PanelView: View {
         .font(.otho(.body)).foregroundStyle(Color.ink)
         .animation(Motion.swing, value: heard)
         .animation(Motion.reveal, value: room)
-        .onChange(of: store.outputUID) { withAnimation(Motion.reveal) { selected = nil; naming = false } }
+        .onChange(of: store.outputUID) { withAnimation(Motion.reveal) { selected = nil; naming = nil } }
         .background { undoKeys }
         .splash(isOn: store.settings.isWelcomed ? store.settings.enabled && store.listening == .normal : !store.needsPermission, plays: isFirst)
     }
@@ -47,7 +47,7 @@ struct PanelView: View {
 
     /// What opens, closes, comes or goes in the panel.
     private struct Room: Equatable {
-        let naming: Bool, isTasting: Bool, needsPermission: Bool, isWelcomed: Bool, asksDonation: Bool, unsure: Int?, thanked: Int?
+        let naming: Naming?, isTasting: Bool, needsPermission: Bool, isWelcomed: Bool, asksDonation: Bool, unsure: Int?, thanked: Int?
         let expanded: Expansion?, error: Problem?, update: String?, apps: [String], presets: [String]
     }
 
@@ -65,7 +65,7 @@ struct PanelView: View {
             Button("Undo") { withAnimation(Motion.swing, store.undo) }.keyboardShortcut("z", modifiers: .command)
             Button("Redo") { withAnimation(Motion.swing, store.redo) }.keyboardShortcut("z", modifiers: [.command, .shift])
         }
-        .disabled(naming || store.expanded == .headphones || store.listening != .normal)
+        .disabled(naming != nil || store.expanded == .headphones || store.listening != .normal)
         .opacity(0).accessibilityHidden(true)
     }
 

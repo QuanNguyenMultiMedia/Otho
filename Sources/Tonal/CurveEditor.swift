@@ -306,6 +306,9 @@ struct AddPointButton: View {
     }
 }
 
+/// The preset being named: the sound that is on, in the head, or a new one, in its place among the sounds.
+enum Naming { case current, new }
+
 /// The preset's name, the curve, and the numbers of the selected band.
 struct ToneEditor: View {
     @EnvironmentObject var store: Store
@@ -318,9 +321,8 @@ struct ToneEditor: View {
     /// True while the sounds are laid out under the name. They stay while a band is selected, so the curve never moves under the pointer.
     @Binding var picking: Bool
     var onImport: (() -> Void)?
-    /// Set for the master curve, which adds its head and words. True while the preset is being named; the name turns
-    /// into a field where it stands.
-    var naming: Binding<Bool>?
+    /// Set for the master curve, which adds its head and words.
+    var naming: Binding<Naming?>?
     @State var isAdding = false
     let onChange: (Preset) -> Void
 
@@ -329,7 +331,7 @@ struct ToneEditor: View {
             HStack(spacing: Look.apart * 0.75) {
                 if let naming {
                     EqualizerButton()
-                    if naming.wrappedValue { PresetName(tone: tone, isOpen: naming) } else { title(naming) }
+                    if naming.wrappedValue == .current { PresetName(tone: tone, naming: naming) } else { title(naming) }
                 } else {
                     menu
                     Spacer(minLength: 0)
@@ -338,7 +340,7 @@ struct ToneEditor: View {
             }
             .padding(.horizontal, Look.inset)
             if picking {
-                SoundPicker(tone: tone, onImport: onImport) { next in
+                SoundPicker(tone: tone, onImport: onImport, naming: naming) { next in
                     // The curve swings over to the new sound.
                     withAnimation(Motion.swing) { onChange(next.following(tone)) }
                     selected = nil
@@ -356,12 +358,12 @@ struct ToneEditor: View {
         }
     }
 
-    private func title(_ naming: Binding<Bool>) -> some View {
+    private func title(_ naming: Binding<Naming?>) -> some View {
         VStack(alignment: .leading, spacing: Look.tight) {
             menu
             HStack(spacing: Look.apart) {
                 CompareButton()
-                Button("Save") { naming.wrappedValue = true }.buttonStyle(Word()).accessibilityLabel("Save as preset")
+                Button("Save") { naming.wrappedValue = .current }.buttonStyle(Word()).accessibilityLabel("Save as preset")
                 Spacer(minLength: 0)
                 AddPointButton(tone: tone, selected: $selected, isAdding: $isAdding, onChange: onChange)
             }
@@ -396,7 +398,7 @@ struct ToneEditor: View {
 private struct PresetName: View {
     @EnvironmentObject var store: Store
     let tone: Preset
-    @Binding var isOpen: Bool
+    @Binding var naming: Naming?
     @State private var name = ""
     @FocusState private var isFocused: Bool
 
@@ -413,7 +415,7 @@ private struct PresetName: View {
                 .overlay(alignment: .bottom) { Color.ink.frame(height: 1) }
             HStack(spacing: Look.apart) {
                 Button("Save", action: commit).buttonStyle(Word(chosen: true)).disabled(isBlank)
-                Button("Cancel") { isOpen = false }.buttonStyle(Word(quiet: true))
+                Button("Cancel") { naming = nil }.buttonStyle(Word(quiet: true))
             }
             .frame(height: 28)
         }
@@ -422,7 +424,7 @@ private struct PresetName: View {
     private func commit() {
         guard !isBlank else { return }
         store.savePreset(as: name)
-        isOpen = false
+        naming = nil
     }
 }
 
@@ -431,6 +433,8 @@ struct SoundPicker: View {
     @EnvironmentObject var store: Store
     let tone: Preset
     var onImport: (() -> Void)?
+    /// Set where a preset can be added.
+    var naming: Binding<Naming?>?
     let onPick: (Preset) -> Void
 
     private var saved: [Preset] { store.settings.presets }
@@ -439,7 +443,7 @@ struct SoundPicker: View {
         VStack(alignment: .leading, spacing: Look.apart) {
             // A saved sound takes the place of a built-in one with its name.
             grid(Preset.builtIn.filter { sound in !saved.contains { $0.name == sound.name } })
-            if !saved.isEmpty { grid(saved) }
+            if !saved.isEmpty || naming != nil { grid(saved, adds: naming) }
             HStack(spacing: Look.apart) {
                 if let onImport { Button("Import file…", action: onImport) }
                 Button("Export…") { store.exportPreset(tone) }
@@ -450,15 +454,75 @@ struct SoundPicker: View {
             }
             .buttonStyle(Word(quiet: true))
         }
+        // Closing the sounds puts a half-typed name away too.
+        .onDisappear { if naming?.wrappedValue == .new { naming?.wrappedValue = nil } }
     }
 
-    private func grid(_ sounds: [Preset]) -> some View {
+    private func grid(_ sounds: [Preset], adds naming: Binding<Naming?>? = nil) -> some View {
         LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: Look.near, alignment: .topLeading), count: 3), alignment: .leading, spacing: Look.apart) {
             ForEach(Array(sounds.enumerated()), id: \.element.name) { i, sound in
                 SoundTile(sound: sound, order: i, isChosen: sound.name == tone.name) { onPick(sound) }
                     .transition(.opacity)
             }
+            if let naming { NewPresetTile(tone: tone, order: sounds.count, naming: naming) }
         }
+    }
+}
+
+/// Keeps the sound that is on as a preset of its own. The plus turns into that sound's form, and its name is typed under it.
+private struct NewPresetTile: View {
+    @EnvironmentObject var store: Store
+    let tone: Preset
+    let order: Int
+    @Binding var naming: Naming?
+    @State private var name = ""
+    @State private var isOver = false
+    @State private var isUp = false
+    @FocusState private var isFocused: Bool
+
+    private var isBlank: Bool { name.allSatisfy(\.isWhitespace) }
+
+    var body: some View {
+        Group {
+            if naming == .new { field } else { plus }
+        }
+        .transition(.opacity)
+    }
+
+    private var plus: some View {
+        Button { naming = .new } label: {
+            VStack(alignment: .leading, spacing: Look.tight) {
+                Plus().stroke(isOver ? Color.ink : .soft, style: .init(lineWidth: 2, lineCap: .round)).aspectRatio(1, contentMode: .fit)
+                    .padding(.vertical, Look.near).frame(height: 48).grows(isUp, order: order)
+                Text("New preset").font(.otho(.body)).lineLimit(2).multilineTextAlignment(.leading)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { isOver = $0 }
+        .onAppear { isUp = true }
+        .animation(Motion.quick, value: isOver)
+    }
+
+    private var field: some View {
+        VStack(alignment: .leading, spacing: Look.tight) {
+            ResponseMark(bands: tone.bands, range: 10, color: .signal, line: 0, blur: 6, isForm: true).frame(height: 48)
+            TextField("Name", text: $name).textFieldStyle(.plain).font(.otho(.body, bold: true)).onSubmit(commit)
+                .focused($isFocused).task { name = ""; isFocused = true }.onExitCommand { naming = nil }
+                .accessibilityLabel("Preset name")
+                .overlay(alignment: .bottom) { Color.ink.frame(height: 1).offset(y: 3) }
+            HStack(spacing: Look.near) {
+                Button("Save", action: commit).buttonStyle(Word(chosen: true)).disabled(isBlank)
+                Button("Cancel") { naming = nil }.buttonStyle(Word(quiet: true))
+            }
+            .fixedSize().frame(minHeight: 28)
+        }
+    }
+
+    private func commit() {
+        guard !isBlank else { return }
+        store.addPreset(named: name)
+        naming = nil
     }
 }
 
