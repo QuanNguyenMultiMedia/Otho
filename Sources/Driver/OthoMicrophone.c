@@ -62,6 +62,8 @@ static void Show(Boolean present) {
     pthread_mutex_lock(&gLock);
     Boolean changed = gPresent != present;
     gPresent = present;
+    // Whoever still listens gives Otho the time to start again.
+    if (changed && present && gRunningMic) { gListenedAt = mach_absolute_time(); gWroteAt = 0; }
     pthread_mutex_unlock(&gLock);
     if (!changed || !gHost) return;
     AudioObjectPropertyAddress alive = { kAudioDevicePropertyDeviceIsAlive, kAudioObjectPropertyScopeGlobal, 0 };

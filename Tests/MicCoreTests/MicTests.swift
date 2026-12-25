@@ -120,6 +120,29 @@ final class MicTests: XCTestCase {
         XCTAssertLessThan(db(x[72000..<140_000]), db(noise[72000..<140_000]) - 20)
     }
 
+    /// A hiccup makes the voice late for a while, not for the rest of the call. A slower microphone settles without gaps.
+    func testTheWaitComesBackDown() {
+        func run(late: @escaping (Int) -> Bool, blocks: Int) -> (waits: [Double], gaps: Int) {
+            var s = MicrophoneSettings()
+            s.isolates = false; s.levels = false; s.removesSpeakers = false
+            let chain = VoiceChain(microphoneRate: 48000, wait: 0.02, speakers: SpeakerSound(), settings: s)
+            let x = [Float](repeating: 0.1, count: 480)
+            var out = [Float](repeating: 0, count: 480), waits = [Double](), sent = 0, last = 0.0, gaps = 0
+            for b in 0..<blocks {
+                while sent <= (late(b) ? b - 5 : b) { chain.microphone.write(x, channels: 1, frames: 480, at: 10 + Double(sent) * 0.01); sent += 1 }
+                chain.render(&out, frames: 480, at: 10 + Double(b) * 0.01 + 0.01)
+                if b > blocks / 2, chain.wait > last + 0.004 { gaps += 1 }
+                last = chain.wait
+                waits.append(last)
+            }
+            return (waits, gaps)
+        }
+        let hiccup = run(late: { (100..<105).contains($0) }, blocks: 6000)
+        XCTAssertGreaterThan(hiccup.waits[200], hiccup.waits[50] + 0.01)
+        XCTAssertEqual(hiccup.waits.last!, hiccup.waits[50], accuracy: 0.0001)
+        XCTAssertLessThanOrEqual(run(late: { _ in true }, blocks: 12000).gaps, 1)
+    }
+
     /// Broken samples, from the device or from a filter, cost a moment at most.
     func testTheVoiceGoesThroughAFault() {
         var s = MicrophoneSettings()

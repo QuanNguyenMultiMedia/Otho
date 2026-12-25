@@ -16,6 +16,8 @@ struct InputDevice: Identifiable, Equatable {
 final class Microphone: ObservableObject {
     @Published private(set) var isInstalled = false
     @Published private(set) var isOutdated = false
+    /// Apps can pick it.
+    @Published private(set) var isOn = false
     /// Being added or removed.
     @Published private(set) var isChanging = false
     @Published private(set) var devices: [InputDevice] = []
@@ -35,8 +37,13 @@ final class Microphone: ObservableObject {
     private var engine: MicEngine?
     private var isStarting = false
     private var lastBuffers = (heard: 0, played: 0), stuck = 0
-    /// Counts up to bring the microphone back after a failure; see the driver.
-    private var number: Int32 = 1
+    /// Counts up to bring the microphone back after a failure; see the driver. It starts from the clock, as the driver
+    /// still knows the number of an Otho that crashed.
+    private var number = Int32(truncatingIfNeeded: Int(Date().timeIntervalSinceReferenceDate))
+    /// Since when the driver has been signed to and shows no microphone.
+    private var missingSince: Date?
+    /// The Mac's own choice, remembered for when that is Otho Microphone itself.
+    private var usualUID: String?
     private var retry = RouteRetry(), retryAt = Date.distantPast, startedAt = Date.distantPast
 
     init(speakers: SpeakerSound) { self.speakers = speakers }
@@ -48,6 +55,7 @@ final class Microphone: ObservableObject {
         self.devices = devices
         source = devices.first
         self.problem = problem
+        isOn = isInstalled && problem == nil
     }
     #endif
 
@@ -76,9 +84,7 @@ final class Microphone: ObservableObject {
                 resetRetry()
                 // The audio server takes a moment to come back.
                 for _ in 0..<20 where (MicDriver.feed != nil) != (name == "install") { try? await Task.sleep(for: .milliseconds(500)) }
-                if name == "install" {
-                    failure = MicDriver.feed == nil ? "macOS didn't load Otho Microphone. Restart your Mac to finish." : nil
-                } else { failure = nil }
+                failure = name == "install" && MicDriver.feed == nil ? Self.notLoaded : nil
             } catch MicDriver.Failure.cancelled {
                 failure = nil
             } catch {
@@ -90,6 +96,7 @@ final class Microphone: ObservableObject {
         }
     }
     private var failure: Problem?
+    private static let notLoaded: Problem = "macOS didn't load Otho Microphone. Restart your Mac to finish."
 
     private var hasAsked = false
     private func ask() {
@@ -104,24 +111,26 @@ final class Microphone: ObservableObject {
         feed = MicDriver.feed
         update(\.isInstalled, feed != nil)
         if feed != knownFeed { knownFeed = feed; update(\.isOutdated, feed != nil && MicDriver.isOutdated) }
+        if feed != nil, failure == Self.notLoaded { failure = nil }
         refreshDevices()
         let allowed = AVCaptureDevice.authorizationStatus(for: .audio)
         if feed != nil, allowed == .notDetermined, !hasAsked { ask() }
-        if feed == nil { problem = failure }
+        if feed == nil { update(\.problem, failure) }
         else if allowed == .denied || allowed == .restricted { update(\.problem, Problem("Allow Otho to use the microphone.", page: .microphone)) }
         else if source == nil { update(\.problem, "Connect a microphone.") }
         else if retry.gaveUp { update(\.problem, "\(source?.name ?? "The microphone") doesn't start. Choose another one.") }
         else { update(\.problem, failure) }
 
         let canListen = feed != nil && allowed == .authorized && source != nil && !retry.gaveUp && Date() >= retryAt
+        update(\.isOn, canListen)
         life.set(canListen ? number : 0, feed: feed)
         followListeners()
-        guard canListen, let feed, let source else { stop(); return }
-        guard isWell() else { return }
+        guard canListen, let feed, let source else { missingSince = nil; stop(); return }
+        guard isShown(), isWell() else { return }
         let isHeard = microphone.map { CA.get($0, kAudioDevicePropertyDeviceIsRunningSomewhere, default: UInt32(0)) != 0 } ?? false
         if !isHeard { stop() } else if let engine {
             let rate = CA.get(source.id, kAudioDevicePropertyNominalSampleRate, default: Float64(0))
-            if engine.source != source.id || (rate > 0 && rate != engine.rate) { stop(); start(source, feed) }
+            if engine.source != source.id || (rate > 0 && rate != engine.rate) { start(source, feed) }
         } else { start(source, feed) }
     }
 
@@ -136,6 +145,7 @@ final class Microphone: ObservableObject {
         live = nil
         stopListening = nil
         microphone = nil
+        missingSince = nil
         life.set(0, feed: nil)
     }
 
@@ -151,8 +161,9 @@ final class Microphone: ObservableObject {
         update(\.devices, found)
         let usual = CA.get(AudioObjectID(kAudioObjectSystemObject), kAudioHardwarePropertyDefaultInputDevice, default: AudioObjectID(0))
         // An app's virtual device is silent unless somebody means it.
+        if let now = found.first(where: { $0.id == usual && !$0.isVirtual }) { usualUID = now.uid }
         let old = source
-        update(\.source, found.first { $0.uid == settings.device } ?? found.first { $0.id == usual && !$0.isVirtual } ?? found.first { !$0.isVirtual })
+        update(\.source, found.first { $0.uid == settings.device } ?? found.first { $0.uid == usualUID } ?? found.first { !$0.isVirtual })
         if source?.uid != old?.uid { resetRetry() }
     }
 
@@ -167,16 +178,19 @@ final class Microphone: ObservableObject {
 
     // MARK: The voice
 
+    /// The one that listens now goes on until the new microphone is open: a longer silence and the driver ends the call's sound.
     private func start(_ source: InputDevice, _ feed: AudioObjectID) {
         guard !isStarting else { return }
         isStarting = true
-        let settings = settings, speakers = speakers
+        let settings = settings, speakers = speakers, old = engine
         queue.async { [weak self] in
-            let made = MicEngine(source: source.id, feed: feed, speakers: speakers, settings: settings)
-            DispatchQueue.main.async {
+            var made = MicEngine(source: source.id, feed: feed, speakers: speakers, settings: settings)
+            old?.stop()
+            if made?.play() == false { made = nil }
+            DispatchQueue.main.async { [made] in
                 guard let self else { made?.stop(); return }
                 self.isStarting = false
-                guard let made else { self.failed("'\(source.name)' did not start"); return }
+                guard let made else { self.stop(); self.failed("'\(source.name)' did not start"); return }
                 Log.info("microphone: listening to '\(source.name)' at \(made.rate)")
                 self.engine = made
                 self.live = made.chain.dsp
@@ -194,6 +208,18 @@ final class Microphone: ObservableObject {
         speakers.isWanted = false
         Log.info("microphone: off")
         queue.async { old.stop() }
+    }
+
+    /// The driver takes the microphone away by itself when Otho's sound stops, and waits for a new number.
+    private func isShown() -> Bool {
+        guard microphone == nil else { missingSince = nil; return true }
+        let since = missingSince ?? Date()
+        missingSince = since
+        guard Date().timeIntervalSince(since) > 3 else { return true }
+        missingSince = nil
+        stop()
+        failed("the driver took it away")
+        return false
     }
 
     /// A microphone that stopped sending is as dead as one that never started.

@@ -42,6 +42,8 @@ public final class VoiceChain: @unchecked Sendable {
     private static let block = EchoCanceller.block
     /// How much earlier the speakers' sound is taken, so an echo never comes before its cause.
     private static let lead = 0.005
+    /// Blocks without a miss before the wait gets shorter: about 5 s.
+    private static let calm = 940
     private static let rumble = Band(kind: .lowCut, frequency: 80, gain: 0, q: 0.7)
 
     public let microphone: TimedRing
@@ -51,8 +53,11 @@ public final class VoiceChain: @unchecked Sendable {
     public let dsp = DSP(sampleRate: VoiceChain.rate, strips: 1)
     private var removesSpeakers = true, isolates = true
     private var output: UInt32 = 0
-    /// How long after it is spoken a sound is read. Grows when the microphone turns out to be slower.
-    private var wait: TimeInterval
+    /// How long after it is spoken a sound is read. Grows when the microphone turns out to be slower, and comes back down
+    /// after a hiccup, or one bad moment would delay the voice for the rest of the call.
+    private(set) var wait: TimeInterval
+    /// The shortest wait known to do, and blocks since sound was last missing.
+    private var least: TimeInterval, good = 0
     private let voice: UnsafeMutablePointer<Float>, plain: UnsafeMutablePointer<Float>, played: UnsafeMutablePointer<Float>, ready: UnsafeMutablePointer<Float>
     private var count = 0
     /// Blocks a step had to be left out of, since it was last looked at.
@@ -63,6 +68,7 @@ public final class VoiceChain: @unchecked Sendable {
         microphone = TimedRing(rate: microphoneRate, outRate: Self.rate)
         self.speakers = speakers
         self.wait = wait + Double(Self.block) / Self.rate + 16 / microphoneRate
+        least = self.wait
         func buffer(_ n: Int) -> UnsafeMutablePointer<Float> {
             let p = UnsafeMutablePointer<Float>.allocate(capacity: n)
             p.initialize(repeating: 0, count: n)
@@ -105,6 +111,12 @@ public final class VoiceChain: @unchecked Sendable {
         if microphone.misses > 0 {
             microphone.misses = 0
             wait = min(wait + 0.005, 0.25)
+            if good > Self.calm { least = wait }  // missed on the way down, or at the shortest: that was too short
+            good = 0
+        } else {
+            good += 1
+            // 20 µs a block, too slow to hear.
+            if good > Self.calm, wait > least { wait = max(wait - 0.00002, least) }
         }
         // A broken sample from the device itself.
         if !isWhole(voice) { voice.update(repeating: 0, count: Self.block) }

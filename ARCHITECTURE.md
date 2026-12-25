@@ -55,6 +55,8 @@ A new state of the panel gets an entry in `states` in `Snapshot.swift`.
 
 - The voice must go through whatever happens to Otho. The driver shows Otho Microphone only while Otho signs once a second and keeps sending sound. Otherwise the microphone disappears and apps move to the Mac's own input.
 - After a failure the same number doesn't bring it back; Otho has to send a new one.
+  Numbers start from the clock, so a relaunch after a crash has a new one, and Otho also counts on when the driver took the microphone away by itself.
+- Changing microphones in a call opens the new one before the old one stops: 0.5 s without sound counts as a failure.
 - A step that breaks is left out for that block and the plain voice goes through.
 - The real microphone is open only while an app listens, so the orange dot tells the truth.
 - A change to the driver raises `CFBundleVersion` in `Sources/Driver/Info.plist`, or nobody is offered the update.

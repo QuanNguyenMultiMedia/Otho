@@ -7,7 +7,7 @@ struct MicrophoneRow: View {
 
     private var microphone: Microphone { store.microphone }
     private var isOpen: Bool { store.expanded == .microphone || store.expanded == .voice }
-    private var value: String { !microphone.isInstalled ? "Not set up" : microphone.problem != nil ? "Off" : microphone.source == nil ? "None" : "On" }
+    private var value: String { !microphone.isInstalled ? "Not set up" : microphone.isOn ? "On" : "Off" }
 
     var body: some View {
         Button { store.expanded = isOpen ? nil : .microphone } label: { RowLabel(icon: .microphone, name: "Microphone", value: value, end: .opens(isOpen)) }
@@ -52,8 +52,7 @@ struct MicrophoneSection: View {
 
     private var controls: some View {
         VStack(alignment: .leading, spacing: 0) {
-            // It isn't there to be picked while something is wrong.
-            if microphone.problem == nil { Text("In your call app, pick Otho Microphone.").foregroundStyle(Color.soft).padding(.bottom, Look.near).transition(Motion.opening) }
+            if microphone.isOn { Text("In your call app, pick Otho Microphone.").foregroundStyle(Color.soft).padding(.bottom, Look.near).transition(Motion.opening) }
             ForEach(microphone.devices) { device in
                 let isCurrent = device == microphone.source
                 Button { store.settings.microphone.device = device.uid } label: {

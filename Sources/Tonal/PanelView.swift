@@ -72,7 +72,7 @@ struct PanelView: View {
     private struct Room: Equatable {
         let naming: Bool, isTasting: Bool, needsPermission: Bool, isWelcomed: Bool, asksDonation: Bool, unsure: Int?, thanked: Int?
         let expanded: Expansion?, error: Problem?, update: String?, apps: [String], presets: [String]
-        let microphones: [String], microphoneProblem: Problem?, hasMicrophone: Bool, isOutdated: Bool
+        let microphones: [String], microphoneProblem: Problem?, hasMicrophone: Bool, isMicrophoneOn: Bool, isOutdated: Bool
     }
 
     private var room: Room {
@@ -81,7 +81,7 @@ struct PanelView: View {
         return Room(naming: naming, isTasting: isTasting, needsPermission: store.needsPermission, isWelcomed: store.settings.isWelcomed,
                     asksDonation: asksDonation, unsure: store.settings.donationAsk.unsure, thanked: thanked, expanded: store.expanded, error: store.error,
                     update: store.update, apps: store.apps.map(\.key), presets: store.settings.presets.map(\.name),
-                    microphones: store.microphone.devices.map(\.uid), microphoneProblem: store.microphone.problem, hasMicrophone: store.microphone.isInstalled, isOutdated: store.microphone.isOutdated)
+                    microphones: store.microphone.devices.map(\.uid), microphoneProblem: store.microphone.problem, hasMicrophone: store.microphone.isInstalled, isMicrophoneOn: store.microphone.isOn, isOutdated: store.microphone.isOutdated)
     }
 
     /// ⌘Z and ⇧⌘Z for the curve; text fields keep theirs.
@@ -90,7 +90,7 @@ struct PanelView: View {
             Button("Undo") { withAnimation(Motion.swing, store.undo) }.keyboardShortcut("z", modifiers: .command)
             Button("Redo") { withAnimation(Motion.swing, store.redo) }.keyboardShortcut("z", modifiers: [.command, .shift])
         }
-        .disabled(naming || store.expanded == .headphones || store.listening != .normal)
+        .disabled(naming || store.expanded == .headphones || store.expanded == .voice || store.listening != .normal)
         .opacity(0).accessibilityHidden(true)
     }
 

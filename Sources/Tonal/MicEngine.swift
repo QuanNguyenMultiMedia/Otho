@@ -4,12 +4,13 @@ import MicCore
 import TonalCore
 
 /// One listen: the real microphone in, `VoiceChain`, the hidden side of Otho Microphone out. Made for each time an app
-/// starts to listen, so the real microphone is on for no longer than that.
+/// starts to listen, so the real microphone is on for no longer than that. It listens once made, and is heard after `play`.
 final class MicEngine: @unchecked Sendable {
     let chain: VoiceChain
     let source: AudioObjectID
     let rate: Double
     private let feed: AudioObjectID
+    private let speakers: SpeakerSound
     private var input: AudioDeviceIOProcID?, output: AudioDeviceIOProcID?
     private let counter = Counter()
 
@@ -22,6 +23,7 @@ final class MicEngine: @unchecked Sendable {
     init?(source: AudioObjectID, feed: AudioObjectID, speakers: SpeakerSound, settings: MicrophoneSettings) {
         self.source = source
         self.feed = feed
+        self.speakers = speakers
         rate = CA.get(source, kAudioDevicePropertyNominalSampleRate, default: Float64(0))
         guard rate > 0 else { return nil }
         CA.set(source, kAudioDevicePropertyBufferFrameSize, UInt32(rate * 0.0054))
@@ -45,8 +47,14 @@ final class MicEngine: @unchecked Sendable {
             counter.played += 1
             chain.render(x, frames: Int(buffer.mDataByteSize) / 4, at: Double(time.pointee.mHostTime) * tick)
         }
-        guard made == noErr, played == noErr, AudioDeviceStart(source, input) == noErr, AudioDeviceStart(feed, output) == noErr else { stop(); return nil }
+        guard made == noErr, played == noErr, AudioDeviceStart(source, input) == noErr else { stop(); return nil }
+    }
+
+    /// False when the driver doesn't take it.
+    func play() -> Bool {
+        guard AudioDeviceStart(feed, output) == noErr else { stop(); return false }
         speakers.isWanted = true
+        return true
     }
 
     func stop() {

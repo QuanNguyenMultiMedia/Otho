@@ -38,6 +38,7 @@ int main(int c,char**v){
  usleep(400000);expect(!shown(),"it goes when Otho's sound stops in a call");
  sign(CFSTR("1"));expect(!shown(),"the same sign doesn't bring it back");
  sign(CFSTR("2"));expect(shown(),"a new one does");
+ usleep(800000);expect(shown(),"it stays for an app that never stopped listening");
  (*d)->StopIO(d,4,0);(*d)->StopIO(d,2,0);
  usleep(5000000);expect(!shown(),"it goes when Otho gives no sign");
  sign(CFSTR("2"));expect(shown(),"it comes back with the next");
