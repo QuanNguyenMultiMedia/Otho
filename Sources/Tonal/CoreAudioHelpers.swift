@@ -3,6 +3,13 @@ import Foundation
 
 /// Thin wrappers over AudioObjectGetPropertyData so the engine reads like Swift.
 enum CA {
+    /// Core Audio's times are in ticks.
+    static let secondsPerTick: Double = {
+        var base = mach_timebase_info_data_t()
+        mach_timebase_info(&base)
+        return Double(base.numer) / Double(base.denom) / 1e9
+    }()
+
     static func address(_ selector: AudioObjectPropertySelector,
                         _ scope: AudioObjectPropertyScope = kAudioObjectPropertyScopeGlobal) -> AudioObjectPropertyAddress {
         AudioObjectPropertyAddress(mSelector: selector, mScope: scope, mElement: kAudioObjectPropertyElementMain)
@@ -34,6 +41,31 @@ enum CA {
         var ids = [AudioObjectID](repeating: 0, count: Int(size) / MemoryLayout<AudioObjectID>.size)
         guard AudioObjectGetPropertyData(id, &addr, 0, nil, &size, &ids) == noErr else { return [] }
         return ids
+    }
+
+    @discardableResult
+    static func set<T>(_ id: AudioObjectID, _ selector: AudioObjectPropertySelector, _ value: T) -> Bool {
+        var addr = address(selector)
+        return withUnsafePointer(to: value) { AudioObjectSetPropertyData(id, &addr, 0, nil, UInt32(MemoryLayout<T>.size), $0) == noErr }
+    }
+
+    /// Hidden devices too.
+    static func device(uid: String) -> AudioObjectID? {
+        var addr = address(kAudioHardwarePropertyTranslateUIDToDevice)
+        var uid = uid as CFString, found = AudioObjectID(kAudioObjectUnknown), size = UInt32(MemoryLayout<AudioObjectID>.size)
+        let status = withUnsafePointer(to: &uid) {
+            AudioObjectGetPropertyData(AudioObjectID(kAudioObjectSystemObject), &addr, UInt32(MemoryLayout<CFString>.size), $0, &size, &found)
+        }
+        return status == noErr && found != kAudioObjectUnknown ? found : nil
+    }
+
+    /// Microphones and other inputs, without Otho's own.
+    static var inputDevices: [AudioObjectID] {
+        getArray(AudioObjectID(kAudioObjectSystemObject), kAudioHardwarePropertyDevices).filter {
+            guard !getArray($0, kAudioDevicePropertyStreams, scope: kAudioObjectPropertyScopeInput).isEmpty,
+                  get($0, kAudioDevicePropertyIsHidden, default: UInt32(0)) == 0, let uid = getString($0, kAudioDevicePropertyDeviceUID) else { return false }
+            return !uid.hasPrefix("tonal.aggregate.") && uid != MicDriver.microphoneUID
+        }
     }
 
     static var defaultOutputDevice: AudioObjectID {

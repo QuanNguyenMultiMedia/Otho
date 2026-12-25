@@ -17,12 +17,17 @@ A free menu bar equalizer for Mac, with separate volume for each app.
 - Correction for about 6,000 headphones, from [AutoEQ](https://github.com/jaakkopasanen/AutoEq)
 - A different sound for each output and each app
 - Imports and exports `ParametricEQ.txt`
+- A microphone for calls without echo, noise or the sound of your speakers
 
 ## Install
 
 The app isn't notarized. Open it once, then click Open Anyway in System Settings, Privacy & Security. Allow it to record system audio; nothing is saved or sent.
 
 If the sound stops, open Otho again.
+
+For calls, open Microphone in the panel and click Set up. It adds an audio driver, so macOS asks for your password. Then pick Otho Microphone in your call app. If Otho stops, apps that follow the Mac's input go back to it.
+
+Before you delete Otho, click Remove Otho Microphone in the same place.
 
 ## Build
 

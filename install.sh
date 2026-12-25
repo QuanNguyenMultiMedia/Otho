@@ -23,7 +23,8 @@ pick_identity() {
 }
 SIGN_ID=${OTHO_SIGN_ID:-$(pick_identity)}
 if [ -z "$SIGN_ID" ]; then echo "No unrevoked Apple Development identity; set OTHO_SIGN_ID" >&2; exit 1; fi
-codesign --force --options runtime --sign "$SIGN_ID" $APP
+./driver.sh $APP/Contents/Resources "$SIGN_ID"
+codesign --force --options runtime --entitlements Otho.entitlements --sign "$SIGN_ID" $APP
 # Never replace a running copy with a bundle that won't launch.
 codesign --verify --strict $APP
 pkill -x Otho && while pgrep -x Otho >/dev/null; do sleep 0.1; done || true

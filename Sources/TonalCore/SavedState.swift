@@ -1,5 +1,19 @@
 import Foundation
 
+/// How Otho Microphone sounds, and which microphone it takes its sound from.
+public struct MicrophoneSettings: Codable, Equatable, Sendable {
+    /// By UID. Without one, or while it is unplugged, the Mac's own choice.
+    public var device: String?
+    /// Take out what the speakers play.
+    public var removesSpeakers = true
+    /// Take out noise and the room's echo.
+    public var isolates = true
+    public var levels = true
+    public var tone = Preset.flat
+
+    public init() {}
+}
+
 /// Everything Tonal remembers.
 public struct SavedState: Codable, Equatable, Sendable {
     public var enabled = true
@@ -12,6 +26,7 @@ public struct SavedState: Codable, Equatable, Sendable {
     public var presets: [Preset] = []
     public var shortcuts: [ShortcutAction: Shortcut] = [:]
     public var donationAsk = DonationAsk()
+    public var microphone = MicrophoneSettings()
     /// The first screens are done. Whoever has settings from before them needs none.
     public var isWelcomed = false
 
@@ -40,6 +55,8 @@ public struct SavedState: Codable, Equatable, Sendable {
             ShortcutAction(rawValue: name).map { ($0, s) }
         })
         donationAsk = read(DonationAsk.self, .donationAsk) ?? DonationAsk()
+        microphone = read(MicrophoneSettings.self, .microphone) ?? MicrophoneSettings()
+        microphone.tone = microphone.tone.inRange
         isWelcomed = read(Bool.self, .isWelcomed) ?? true
     }
 

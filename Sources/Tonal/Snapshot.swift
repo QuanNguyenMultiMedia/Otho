@@ -118,6 +118,7 @@ enum Snapshot {
             ("settings", PanelView(), { _ in }, { $0.expanded = .shortcuts }),
             ("settings-close", PanelView(), { $0.expanded = .shortcuts }, { $0.expanded = nil }),
             ("app", PanelView(), { _ in }, { $0.expanded = .app("com.apple.Music") }),
+            ("microphone", PanelView(), { $0.microphone.pose(isInstalled: true, devices: microphones) }, { $0.expanded = .microphone }),
             ("error", PanelView(), { _ in }, { $0.error = "Could not switch to Studio Display" }),
             ("tasting", PanelView(), { _ in }, { $0.startTasting() }),
             ("answer", PanelView(), { $0.startTasting() }, { $0.answer(.a) }),
@@ -148,6 +149,9 @@ enum Snapshot {
         }
         exit(0)
     }
+
+    private static let microphones = [InputDevice(id: 1, uid: "a", name: "MacBook Pro Microphone", isVirtual: false),
+                                      InputDevice(id: 2, uid: "b", name: "Focusrite Scarlett 2i2 USB (4th Generation)", isVirtual: false)]
 
     private static let states: [(String, (Store) -> Void)] = [
         ("panel", { _ in }),
@@ -198,6 +202,11 @@ enum Snapshot {
         ("tasting", { $0.startTasting() }),
         ("app", { $0.expanded = .app("com.apple.Music") }),
         ("speakers", { s in s.settings = SavedState(); s.settings.isWelcomed = true }),
+        ("microphone-new", { $0.expanded = .microphone }),
+        ("microphone-open", { $0.microphone.pose(isInstalled: true, devices: microphones); $0.expanded = .microphone }),
+        ("microphone-voice", { $0.microphone.pose(isInstalled: true, devices: microphones); $0.expanded = .voice }),
+        ("microphone-denied", { $0.microphone.pose(isInstalled: true, devices: microphones, problem: Problem("Allow Otho to use the microphone.", page: .microphone)); $0.expanded = .microphone }),
+        ("microphone-none", { $0.microphone.pose(isInstalled: true, problem: "Connect a microphone."); $0.expanded = .microphone }),
         ("error", { $0.error = Problem("Audio capture is off. Allow Otho under Screen & System Audio Recording. (-1)", page: .systemAudio) }),
         ("unusable", { $0.error = .unusableOutput }),
     ]

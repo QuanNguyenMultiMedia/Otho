@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 import CoreAudio
 import ServiceManagement
 import SwiftUI
@@ -26,13 +27,16 @@ enum Expansion: Equatable {
     case shortcuts
     case headphones
     case tips
+    case microphone
+    case voice
     case app(String)
 }
 
 @MainActor
 final class Store: ObservableObject {
     @Published var settings: SavedState { didSet { if settings != oldValue { unsaved = true; push(); remember(oldValue) }
-        if settings.shortcuts != oldValue.shortcuts { registerShortcuts() } } }
+        if settings.shortcuts != oldValue.shortcuts { registerShortcuts() }
+        microphone.apply(settings.microphone) } }
     /// The output Tonal is set up for; its profile is what the panel edits.
     @Published private(set) var output = AudioObjectID(kAudioObjectUnknown)
     @Published private(set) var outputUID = ""
@@ -53,7 +57,9 @@ final class Store: ObservableObject {
     /// macOS hasn't let Tonal hear the apps yet. No route runs, so they play as if Tonal weren't there.
     @Published private(set) var needsPermission = false
 
-    let engine = AudioEngine()
+    let engine: AudioEngine
+    let microphone: Microphone
+    private var microphoneChanges: AnyCancellable?
     /// The running route's DSP for the panel, which must not read the engine while a rebuild swaps it.
     @Published private(set) var liveDSP: DSP?
     let catalog = CatalogLoader()
@@ -65,6 +71,8 @@ final class Store: ObservableObject {
     var onPermissionAnswer: (() -> Void)?
 
     init() {
+        engine = AudioEngine()
+        microphone = Microphone(speakers: engine.speakers)
         isLive = Self.isOnlyCopy()
         let first = CA.defaultOutputDevice
         settings = SavedState.load(from: .standard, currentOutput: CA.getString(first, kAudioDevicePropertyDeviceUID) ?? "")
@@ -124,10 +132,21 @@ final class Store: ObservableObject {
         }
         RunLoop.main.add(timer, forMode: .common)
         self.timer = timer
+        watchMicrophone()
         // macOS slows down an app without windows, and with it the checks that keep the sound going.
         if isLive { activity = ProcessInfo.processInfo.beginActivity(options: .userInitiatedAllowingIdleSystemSleep, reason: "Processing audio") }
     }
     private var activity: NSObjectProtocol?
+
+    private func watchMicrophone() {
+        microphoneChanges = microphone.objectWillChange.sink { [weak self] in self?.objectWillChange.send() }
+        guard isLive else { return }
+        microphone.apply(settings.microphone)
+        microphone.check()
+        for selector in [kAudioHardwarePropertyDevices, kAudioHardwarePropertyDefaultInputDevice] {
+            CA.listen(AudioObjectID(kAudioObjectSystemObject), selector) { [weak self] in MainActor.assumeIsolated { self?.microphone.check() } }
+        }
+    }
 
     /// Once refused, macOS answers for the person without asking again.
     func askPermission() { CapturePermission.request { [weak self] in self?.onPermissionAnswer?() } }
@@ -145,6 +164,8 @@ final class Store: ObservableObject {
     #if DEBUG
     /// A store with fixed content for `--snapshot`.
     init(fixture: SavedState, outputUID: String, outputName: String, apps: [AudioApp], outputs: [OutputDevice] = [], needsPermission: Bool = false) {
+        engine = AudioEngine()
+        microphone = Microphone(speakers: engine.speakers)
         self.needsPermission = needsPermission
         self.outputs = outputs
         output = outputs.first?.id ?? 0
@@ -175,7 +196,7 @@ final class Store: ObservableObject {
         Log.info("\(reason); rebuilding the route")
         resetRetry()
         isRouteSuspect = true
-        if isLost { isRouteLost = true }
+        if isLost { isRouteLost = true; microphone.forget() }
         followOutput()
         rebuild()
     }
@@ -509,6 +530,7 @@ final class Store: ObservableObject {
         refreshApps()
         guard isLive else { return }
         refreshOutputs()
+        microphone.check()
         save()
         followOutput()  // in case the change notification was missed
         guard !rebuilding else { return }
@@ -778,7 +800,7 @@ final class Store: ObservableObject {
     func shutdown() {
         Log.info("quit requested")
         save()
-        if isLive { Watchdog.markCleanExit() }
+        if isLive { Watchdog.markCleanExit(); microphone.leave() }
         // coreaudiod can hold the queue for over a minute. Ending without it is safe: macOS removes the taps.
         let done = DispatchSemaphore(value: 0)
         engineQueue.async { [engine] in engine.stop(); done.signal() }

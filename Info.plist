@@ -11,4 +11,5 @@
 <key>LSMinimumSystemVersion</key><string>15.0</string>
 <key>LSUIElement</key><true/>
 <key>NSAudioCaptureUsageDescription</key><string>Otho routes system audio through its equalizer and per-app volume.</string>
+<key>NSMicrophoneUsageDescription</key><string>Otho takes echo and noise out of your voice in calls.</string>
 </dict></plist>

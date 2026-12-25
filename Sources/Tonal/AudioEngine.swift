@@ -1,6 +1,7 @@
 import AppKit
 import CoreAudio
 import Foundation
+import MicCore
 import TonalCore
 
 /// What a route should play: the output, the apps that need a tap of their own, and the output stage.
@@ -67,6 +68,9 @@ final class AudioEngine: @unchecked Sendable {
     private(set) var lastError: Problem? {
         didSet { if let lastError, lastError != oldValue { Log.error("engine: \(lastError.text)") } }
     }
+
+    /// What the output plays, for Otho Microphone to take out of the voice.
+    let speakers = SpeakerSound()
 
     private var tappedGroups: [String: Set<AudioObjectID>] = [:]
     /// The last start failed, but the route before it plays on.
@@ -173,11 +177,13 @@ final class AudioEngine: @unchecked Sendable {
         dsp.prepare()
         new.dsp = dsp
 
-        let tapCount = tapUUIDs.count
+        let tapCount = tapUUIDs.count, speakers = speakers, played = TimedRing(rate: rate, outRate: VoiceChain.rate)
+        let tick = CA.secondsPerTick
         var proc: AudioDeviceIOProcID?
         // No queue: the block runs on Core Audio's own real-time thread.
-        let status = AudioDeviceCreateIOProcIDWithBlock(&proc, agg, nil) { _, input, _, output, _ in
-            Self.render(dsp: dsp, map: map, tapCount: tapCount, input: input, output: output)
+        let status = AudioDeviceCreateIOProcIDWithBlock(&proc, agg, nil) { _, input, _, output, time in
+            let frames = Self.render(dsp: dsp, map: map, tapCount: tapCount, input: input, output: output)
+            if speakers.isWanted { played.write(dsp.output, channels: 2, frames: frames, at: Double(time.pointee.mHostTime) * tick) }
         }
         guard status == noErr, let proc else { fail("Could not open the output route", new); return }
         new.procID = proc
@@ -193,6 +199,7 @@ final class AudioEngine: @unchecked Sendable {
         }
         route = new
         currentOutput = output
+        speakers.follow(played, output: output)
         self.dsp = dsp
         elsewhere = elsewhereNow
         tappedGroups = Dictionary(uniqueKeysWithValues: apps.map { ($0.key, Set($0.processes)) })
@@ -221,10 +228,10 @@ final class AudioEngine: @unchecked Sendable {
     /// Processes whose output goes to some device other than `output`.
     private static func processesPlayingElsewhere(than output: AudioObjectID) -> Set<AudioObjectID> {
         // A process on a Multi-Output or aggregate device reports the devices inside it, never the device itself.
-        let members = Set(CA.outputMembers(of: output))
+        let members = Set(CA.outputMembers(of: output)), me = CA.processObject(for: getpid())
         return Set(CA.getArray(AudioObjectID(kAudioObjectSystemObject), kAudioHardwarePropertyProcessObjectList).filter {
             let devices = CA.getArray($0, kAudioProcessPropertyDevices, scope: kAudioObjectPropertyScopeOutput)
-            return !devices.isEmpty && !devices.contains(output) && (members.isEmpty || !members.isSubset(of: devices))
+            return $0 != me && !devices.isEmpty && !devices.contains(output) && (members.isEmpty || !members.isSubset(of: devices))
         })
     }
 
@@ -281,6 +288,7 @@ final class AudioEngine: @unchecked Sendable {
     /// Forgets a route whose taps and devices went with coreaudiod. Its ids may already belong to something else.
     func forget() {
         route = nil
+        speakers.follow(nil, output: 0)
         tappedGroups = [:]
         tapKeys = []
     }
@@ -291,16 +299,17 @@ final class AudioEngine: @unchecked Sendable {
         guard let route else { return }
         Log.info("engine stopping: fading out (level=\(route.dsp?.level ?? 0))")
         route.teardown()
+        speakers.follow(nil, output: 0)
         self.route = nil
         tappedGroups = [:]
         tapKeys = []
     }
 
     private static func render(dsp: DSP, map: OutputMap, tapCount: Int,
-                               input: UnsafePointer<AudioBufferList>, output: UnsafeMutablePointer<AudioBufferList>) {
+                               input: UnsafePointer<AudioBufferList>, output: UnsafeMutablePointer<AudioBufferList>) -> Int {
         let ins = UnsafeMutableAudioBufferListPointer(UnsafeMutablePointer(mutating: input))
         let outs = UnsafeMutableAudioBufferListPointer(output)
-        guard outs.count > 0 else { return }
+        guard outs.count > 0 else { return 0 }
         let outChannels = Int(max(outs[0].mNumberChannels, 1))
         let frames = min(Int(outs[0].mDataByteSize) / (4 * outChannels), DSP.maxFrames)
         dsp.begin(frames: frames)
@@ -329,5 +338,6 @@ final class AudioEngine: @unchecked Sendable {
             map.write(s, frames: n, to: out, channels: channels, first: first, total: total)
             if n < room { (out + n * channels).update(repeating: 0, count: (room - n) * channels) }
         }
+        return frames
     }
 }

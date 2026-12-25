@@ -27,6 +27,7 @@ struct PanelView: View {
             }
             SourceStrip().padding(.horizontal, Look.inset).padding(.top, Look.far)
             AppsList().padding(.horizontal, Look.inset).padding(.top, Look.far)
+            MicrophoneStrip().padding(.horizontal, Look.inset).padding(.top, Look.far)
             footer.padding(.horizontal, Look.inset).padding(.top, Look.far).padding(.bottom, Look.apart)
             }
         }
@@ -49,6 +50,7 @@ struct PanelView: View {
     private struct Room: Equatable {
         let naming: Bool, isTasting: Bool, needsPermission: Bool, isWelcomed: Bool, asksDonation: Bool, unsure: Int?, thanked: Int?
         let expanded: Expansion?, error: Problem?, update: String?, apps: [String], presets: [String]
+        let microphones: [String], microphoneProblem: Problem?, hasMicrophone: Bool, isOutdated: Bool
     }
 
     private var room: Room {
@@ -56,7 +58,8 @@ struct PanelView: View {
         if case .tasting = store.listening { isTasting = true }
         return Room(naming: naming, isTasting: isTasting, needsPermission: store.needsPermission, isWelcomed: store.settings.isWelcomed,
                     asksDonation: asksDonation, unsure: store.settings.donationAsk.unsure, thanked: thanked, expanded: store.expanded, error: store.error,
-                    update: store.update, apps: store.apps.map(\.key), presets: store.settings.presets.map(\.name))
+                    update: store.update, apps: store.apps.map(\.key), presets: store.settings.presets.map(\.name),
+                    microphones: store.microphone.devices.map(\.uid), microphoneProblem: store.microphone.problem, hasMicrophone: store.microphone.isInstalled, isOutdated: store.microphone.isOutdated)
     }
 
     /// ⌘Z and ⇧⌘Z for the curve; text fields keep theirs.
@@ -212,25 +215,31 @@ struct SourceStrip: View {
 
     private func cell(_ name: String, _ value: String, _ expansion: Expansion) -> some View {
         let isOpen = store.expanded == expansion
-        return Button { store.expanded = isOpen ? nil : expansion } label: { face(name, value, hasChevron: true, isOpen: isOpen) }
+        return Button { store.expanded = isOpen ? nil : expansion } label: { CellLabel(name: name, value: value, hasChevron: true, isOpen: isOpen) }
             .buttonStyle(Press()).help(value).accessibilityLabel("\(name): \(value)")
     }
 
     @ViewBuilder private var personal: some View {
         let canTune = store.apps.contains(where: \.isPlaying)
         if store.profile.personal == nil {
-            Button(action: store.startTasting) { face("Personal curve", "Tune") }
+            Button(action: store.startTasting) { CellLabel(name: "Personal curve", value: "Tune") }
                 .buttonStyle(Press()).disabled(!canTune || store.listening != .normal).accessibilityLabel("Tune personal curve")
         } else {
             Menu {
                 Button("Tune again", action: store.startTasting).disabled(!canTune || store.listening != .normal)
                 Button("Remove") { store.profile.personal = nil }
-            } label: { face("Personal curve", "Tuned", hasChevron: true) }
+            } label: { CellLabel(name: "Personal curve", value: "Tuned", hasChevron: true) }
                 .menuStyle(.button).buttonStyle(Press()).menuIndicator(.hidden)
         }
     }
+}
 
-    private func face(_ name: String, _ value: String, hasChevron: Bool = false, isOpen: Bool = false) -> some View {
+/// What a thing is called over what it is set to.
+struct CellLabel: View {
+    let name: String, value: String
+    var hasChevron = false, isOpen = false
+
+    var body: some View {
         VStack(alignment: .leading, spacing: Look.tight) {
             HStack(spacing: 4) {
                 Text(name).font(.otho(.small)).foregroundStyle(Color.soft)

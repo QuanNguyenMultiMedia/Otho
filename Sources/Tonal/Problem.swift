@@ -19,11 +19,12 @@ struct Problem: Equatable, ExpressibleByStringInterpolation {
 
 /// The pages of System Settings where Otho can be allowed something.
 enum SettingsPage {
-    case systemAudio, loginItems
+    case systemAudio, loginItems, microphone
 
     func open() {
         switch self {
         case .systemAudio: NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_AudioCapture")!)
+        case .microphone: NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone")!)
         case .loginItems: SMAppService.openSystemSettingsLoginItems()
         }
     }
