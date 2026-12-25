@@ -1,0 +1,93 @@
+:root {
+  color-scheme: light dark;
+  --ground: #fff; --ink: #111; --soft: #6b6b6b; --line: #e3e3e3;
+  --red: #e8272b;
+  --side: clamp(20px, 5vw, 80px);
+  --gap: clamp(72px, 10vw, 136px);
+  --swing: linear(0, .33 12%, .84 27%, 1.03 38%, 1.09 47%, 1.05 62%, .995 82%, 1);
+}
+@media (prefers-color-scheme: dark) { :root { --ground: #0e0e0e; --ink: #fff; --soft: #a0a0a0; --line: #2e2e2e } }
+
+* { box-sizing: border-box; margin: 0 }
+html { scroll-behavior: smooth; -webkit-text-size-adjust: 100% }
+body { background: var(--ground); color: var(--ink); font: 400 17px/1.55 "Hiragino Sans", "Hiragino Kaku Gothic ProN", system-ui, sans-serif }
+img, svg { display: block; max-width: 100%; height: auto }
+h1, h2, dt { font-weight: 600; letter-spacing: -.03em; line-height: 1.14; text-wrap: balance }
+h1 { font-size: clamp(42px, 6.3vw, 92px) }
+h2 { font-size: clamp(28px, 3.2vw, 44px) }
+p { text-wrap: pretty }
+a { color: inherit; text-underline-offset: .2em; text-decoration-thickness: 1px }
+:focus-visible { outline: 3px solid currentColor; outline-offset: 4px }
+.wrap { width: min(100%, 1360px); margin-inline: auto; padding-inline: var(--side) }
+
+.top { display: flex; justify-content: space-between; align-items: center; padding: 20px var(--side); max-width: 1360px; margin-inline: auto }
+.top img { width: 88px }
+.top nav { display: flex; gap: clamp(16px, 3vw, 32px) }
+.top a, footer a { display: inline-flex; align-items: center; min-height: 44px; font-size: 15px; text-decoration: none }
+.top a:hover, footer a:hover { text-decoration: underline }
+
+.hero { display: grid; grid-template-columns: minmax(0, 1fr) minmax(280px, 400px); gap: clamp(32px, 6vw, 96px); width: min(100%, 1360px); margin-inline: auto; padding-inline: var(--side) }
+.say { align-self: center; padding-block: 24px 64px }
+.lead { margin-top: 24px; max-width: 26em; font-size: clamp(18px, 1.6vw, 22px) }
+.get { display: inline-flex; align-items: center; min-height: 60px; margin-top: 32px; padding: 0 clamp(18px, 3vw, 30px); white-space: nowrap; border-radius: 14px; background: var(--ink); color: var(--ground); font-size: 19px; font-weight: 600; text-decoration: none; transition: transform .25s var(--swing) }
+.get:active { transform: scale(.96) }
+.note { margin-top: 16px; max-width: 27em; color: var(--soft); font-size: 15px }
+.note a { color: var(--ink) }
+/* The window stands behind the red band, which covers its lower edge. */
+.panel { align-self: end; margin-bottom: -8px; border: 1px solid var(--line); border-bottom: 0; border-radius: 18px 18px 0 0; overflow: hidden }
+.panel img { width: 100% }
+
+.band { position: relative; background: var(--red); color: #fff; padding-block: clamp(32px, 5vw, 64px) clamp(24px, 3vw, 40px) }
+.stage { position: relative; height: clamp(200px, 31vw, 440px) }
+.stage svg { width: 100%; height: 100%; overflow: visible; fill: #fff }
+.stage input { position: absolute; bottom: 0; translate: -50%; width: 48px; height: 100%; margin: 0; writing-mode: vertical-lr; direction: rtl; appearance: none; background: none; cursor: grab; --thumb: 26px }
+.stage input:nth-of-type(1) { left: 16.67% }
+.stage input:nth-of-type(2) { left: 50% }
+.stage input:nth-of-type(3) { left: 83.33% }
+.stage input:active { cursor: grabbing }
+.stage input:focus-visible { outline: 3px solid #fff; outline-offset: 0; border-radius: 10px }
+.stage input::-webkit-slider-runnable-track { background: none; border: 0 }
+.stage input::-webkit-slider-thumb { appearance: none; width: var(--thumb); height: var(--thumb); border: 4px solid #fff; border-radius: 50%; background: #111 }
+.stage input::-moz-range-track { background: none; border: 0 }
+.stage input::-moz-range-thumb { width: var(--thumb); height: var(--thumb); border: 4px solid #fff; border-radius: 50%; background: #111; box-sizing: border-box }
+.sounds { display: flex; flex-wrap: wrap; gap: 4px clamp(18px, 3vw, 40px); margin-top: clamp(20px, 3vw, 36px) }
+.sounds button { min-width: 44px; min-height: 48px; text-align: left; padding: 0; border: 0; background: none; color: #fff; font-family: inherit; font-size: clamp(19px, 1.6vw, 21px); font-weight: 600; cursor: pointer; text-underline-offset: .4em; text-decoration-thickness: 3px }
+.sounds button:hover, .sounds button[aria-pressed=true] { text-decoration-line: underline }
+
+.six, .list, .split, footer { margin-top: var(--gap) }
+.six { display: grid; grid-template-columns: 1fr minmax(0, 1.5fr); gap: 32px clamp(32px, 6vw, 96px); align-items: center }
+.list { display: grid; grid-template-columns: 1fr 1fr; gap: 56px clamp(32px, 6vw, 96px) }
+dt { font-size: clamp(21px, 2vw, 27px) }
+dd { margin-top: 10px; max-width: 30em; color: var(--soft) }
+dd a { color: var(--ink) }
+
+.split { display: grid; grid-template-columns: 1fr 1fr; gap: 40px clamp(32px, 6vw, 96px) }
+.split p { margin-top: 16px; max-width: 30em; color: var(--soft) }
+.split p a { color: var(--ink) }
+ol { padding: 0; list-style: none; counter-reset: step }
+li { position: relative; padding-left: 48px; counter-increment: step }
+li + li { margin-top: 24px }
+li::before { content: counter(step); position: absolute; left: 0; color: var(--red); font-size: 30px; font-weight: 600; line-height: .95 }
+#install, #iphone { scroll-margin-top: 32px }
+
+.iphone { margin-top: var(--gap); border-block: 1px solid var(--line) }
+.iphone .split { margin-top: 0; align-items: center }
+.iphone .split > div { padding-block: 64px }
+.phone { justify-self: center; align-self: end; width: min(100%, 380px); margin-top: 48px }
+.phone img { width: 100%; padding-top: 28px; background: var(--ground); border: 1px solid var(--line); border-bottom: 0; border-radius: 40px 40px 0 0 }
+
+footer { display: flex; flex-wrap: wrap; gap: 4px 32px; padding-bottom: 48px; color: var(--soft) }
+
+@media (max-width: 860px) {
+  .six, .split { grid-template-columns: 1fr }
+}
+@media (max-width: 700px) {
+  .hero, .list { grid-template-columns: 1fr }
+  .say { padding-block: 24px 8px }
+  .panel { width: min(100%, 400px); justify-self: center }
+  .iphone .split > div { padding-block: 56px 0 }
+}
+@media (prefers-reduced-motion: reduce) {
+  html { scroll-behavior: auto }
+  *, *::before, *::after { transition: none !important }
+}

@@ -1,0 +1,116 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>Otho, a free equalizer for Mac</title>
+<meta name="description" content="Otho is a free equalizer for Mac. Turn up the bass or make voices clearer, for the whole Mac or for one app. macOS 15 or later.">
+<meta property="og:title" content="Otho, a free equalizer for Mac">
+<meta property="og:description" content="Turn up the bass or make voices clearer, for the whole Mac or for one app.">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="style.css">
+<link rel="modulepreload" href="letters.js">
+<script type="module" src="app.js"></script>
+</head>
+<body>
+<header class="top">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="wordmark-dark.svg">
+    <img src="wordmark.svg" alt="Otho" width="880" height="350">
+  </picture>
+  <nav aria-label="Page">
+    <a href="#install">Install</a>
+    <a href="#iphone">iPhone</a>
+    <a href="https://dotbelow.web.app/otho/support">Support</a>
+  </nav>
+</header>
+
+<main>
+  <section class="hero">
+    <div class="say">
+      <h1>A free equalizer for Mac</h1>
+      <p class="lead">Turn up the bass or make voices clearer, for the whole Mac or for one app.</p>
+      <a class="get" href="https://github.com/QuanNguyenMultiMedia/Otho/releases/latest/download/Otho.zip">Download for Mac</a>
+      <p class="note">macOS 15 or later. macOS will block it the first time you open it. <a href="#install">How to open it</a></p>
+    </div>
+    <picture class="panel">
+      <source media="(prefers-color-scheme: dark)" srcset="panel-dark.webp">
+      <img src="panel-light.webp" width="880" height="1180" fetchpriority="high" alt="Otho's window with the Bass sound on: a red curve that is high at the low notes, ten points on it, and the volume at 85%">
+    </picture>
+  </section>
+
+  <section class="band" aria-label="Try the equalizer. It makes no sound.">
+    <div class="wrap">
+      <div class="stage">
+        <svg aria-hidden="true"></svg>
+        <input type="range" min="-6" max="11" step="0.1" value="0" aria-label="Bass">
+        <input type="range" min="-6" max="11" step="0.1" value="0" aria-label="Voices">
+        <input type="range" min="-6" max="11" step="0.1" value="0" aria-label="Treble">
+      </div>
+      <div class="sounds" role="group" aria-label="Sounds"></div>
+    </div>
+  </section>
+
+  <section class="wrap six">
+    <h2>Start from one of six sounds</h2>
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="sounds-dark.webp">
+      <img src="sounds-light.webp" width="840" height="380" loading="lazy" alt="The six sounds in Otho, each with its curve: Flat, Bass, Voice, Treble, Loudness and Night">
+    </picture>
+  </section>
+
+  <section class="wrap">
+    <dl class="list">
+      <div><dt>Up to 32 bands</dt><dd>Set the frequency, gain and Q of each one, for both ears or just one.</dd></div>
+      <div><dt>Volume and EQ for each app</dt><dd>Turn down one app and leave the rest as it is.</dd></div>
+      <div><dt>Correction for about 6,000 headphones</dt><dd>Find your model and Otho evens out its sound. The corrections come from <a href="https://github.com/jaakkopasanen/AutoEq">AutoEQ</a>.</dd></div>
+      <div><dt>Import and export</dt><dd>Reads and writes ParametricEQ.txt files.</dd></div>
+    </dl>
+  </section>
+
+  <section class="wrap split" id="install">
+    <div>
+      <h2>How to install it</h2>
+      <p>Apple hasn't checked this app (it isn't notarized), so macOS blocks it until you allow it. You do this once. The <a href="https://github.com/QuanNguyenMultiMedia/Otho">source code</a> is public.</p>
+    </div>
+    <ol>
+      <li>Open Otho.zip, then move Otho to your Applications folder.</li>
+      <li>Open Otho. macOS says it can't be opened. Click Done.</li>
+      <li>Go to System Settings, then Privacy &amp; Security. Scroll down and click Open Anyway.</li>
+      <li>Allow Otho to record system audio. It needs this to change the sound. Nothing is saved or sent.</li>
+    </ol>
+  </section>
+
+  <section class="iphone" id="iphone">
+    <div class="wrap split">
+      <div>
+        <h2>Otho for iPhone and iPad isn't out yet</h2>
+        <p>It is being made now. It has the same six sounds and up to 32 bands, and it works with your music app.</p>
+      </div>
+      <picture class="phone">
+        <source media="(prefers-color-scheme: dark)" srcset="phone-dark.webp">
+        <img src="phone-light.webp" width="720" height="1059" loading="lazy" alt="Otho on an iPhone, with the curve of one of its sounds">
+      </picture>
+    </div>
+  </section>
+
+  <section class="wrap split">
+    <div>
+      <h2>Free</h2>
+      <p>Every feature is included. If you like Otho, you can <a href="https://ko-fi.com/quannguyen9003">leave a tip</a>.</p>
+    </div>
+    <div>
+      <h2>Your sound stays on your Mac</h2>
+      <p>Otho goes online for two things: once a day it asks GitHub if there is a new version, and it gets headphone corrections from GitHub when you look for one.</p>
+    </div>
+  </section>
+</main>
+
+<footer class="wrap">
+  <a href="https://github.com/QuanNguyenMultiMedia/Otho">Source code</a>
+  <a href="https://dotbelow.web.app/otho/support">Support</a>
+  <a href="https://dotbelow.web.app/otho/privacy">Privacy</a>
+</footer>
+</body>
+</html>
