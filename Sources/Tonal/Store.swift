@@ -47,7 +47,7 @@ final class Store: ObservableObject {
     @Published var listening = Listening.normal { didSet { if listening != oldValue { push() } } }
     @Published var expanded: Expansion?
     @Published private(set) var faulted = false
-    @Published private(set) var apps: [AudioApp] = []
+    @Published var apps: [AudioApp] = []
     @Published var error: Problem?
     @Published private(set) var launchAtLogin = SMAppService.mainApp.status == .enabled
     /// macOS hasn't let Tonal hear the apps yet. No route runs, so they play as if Tonal weren't there.
@@ -710,9 +710,9 @@ final class Store: ObservableObject {
         let found: [AudioApp] = groups.compactMap { key, g in
             guard g.playing || settings.apps[key] != nil else { return nil }
             let fallbackName = Self.processName(g.procs.first) ?? key.split(separator: ".").last.map(String.init) ?? key
-            let isPhone = key == "com.apple.TelephonyUtilities"
-            return AudioApp(key: key, name: isPhone ? "Calls" : g.app?.localizedName ?? fallbackName,
-                            icon: isPhone ? NSWorkspace.shared.icon(forFile: "/System/Applications/FaceTime.app") : g.app?.icon ?? Self.bundleIcon(g.procs.first),
+            let known = Self.systemNames[key]
+            return AudioApp(key: key, name: known?.name ?? g.app?.localizedName ?? fallbackName,
+                            icon: known.map { NSWorkspace.shared.icon(forFile: "/System/Applications/\($0.icon).app") } ?? g.app?.icon ?? Self.bundleIcon(g.procs.first),
                             processes: g.procs, isPlaying: g.playing, isCall: g.playing && g.recording)
         }.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
         guard found != apps else { return }
@@ -721,6 +721,10 @@ final class Store: ObservableObject {
         if case .app(let key) = expanded, !found.contains(where: { $0.key == key }) { expanded = nil }
         if found.filter(\.isCall).map(\.key) != calls { push() }
     }
+
+    /// Parts of macOS that play sound without being an app, and the app whose icon stands for them.
+    private static let systemNames = ["com.apple.TelephonyUtilities": (name: "Calls", icon: "FaceTime"),
+                                      "systemsoundserverd": (name: "System sounds", icon: "System Settings")]
 
     private static let responsiblePID = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "responsibility_get_pid_responsible_for_pid")
         .map { unsafeBitCast($0, to: (@convention(c) (pid_t) -> pid_t).self) }

@@ -151,7 +151,10 @@ enum Snapshot {
 
     private static let states: [(String, (Store) -> Void)] = [
         ("panel", { _ in }),
-        ("long", { $0.profile.tone.name = "Tangzu Wan'er (Emerald)" }),
+        ("long", { s in
+            s.profile.tone.name = "Tangzu Wan'er (Emerald)"
+            s.apps.append(AudioApp(key: "systemsoundserverd", name: "System sounds", icon: NSWorkspace.shared.icon(forFile: "/System/Applications/System Settings.app"), processes: [1], isPlaying: true, isCall: false))
+        }),
         ("edited", { $0.profile.tone.bands[2].gain += 3 }),
         ("edited-long", { s in
             var long = s.profile.correction!

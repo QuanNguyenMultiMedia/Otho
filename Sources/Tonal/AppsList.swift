@@ -15,7 +15,7 @@ struct AppsList: View {
 
 /// The mixer's columns, shared by every row.
 private enum Column {
-    static let icon: CGFloat = 24, name: CGFloat = 96, percent: CGFloat = 36, curve: CGFloat = 28, gap: CGFloat = 12
+    static let icon: CGFloat = 24, name: CGFloat = 100, percent: CGFloat = 36, curve: CGFloat = 28, gap: CGFloat = 12
 }
 
 /// The whole output's volume, over the apps that share it.
