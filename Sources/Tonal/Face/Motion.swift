@@ -21,6 +21,8 @@ enum Motion {
     static var touch: Animation? { isReduced ? nil : .spring(duration: 0.25, bounce: 0.3) }
     /// The sound itself: the curve, its dots, the head.
     static var swing: Animation? { isReduced ? nil : .spring(duration: 0.45, bounce: 0.25) }
+    /// Red filling a place of its own.
+    static var flood: Animation? { isReduced ? nil : .timingCurve(0.3, 0, 0.2, 1, duration: 0.9) }
     /// Room made or given back for something that opens. The Mac's window moves with it.
     static var reveal: Animation? { isReduced ? nil : .timingCurve(0.35, 0.1, 0.15, 1, duration: 0.32) }
 

@@ -360,6 +360,23 @@ final class CoreTests: XCTestCase {
         XCTAssertEqual(Sound.loudness(OutputProfile(tone: Preset.builtIn[1]), enabled: false), 1)
     }
 
+    func testTipIsCountedOnlyOnceConfirmed() throws {
+        var ask = DonationAsk()
+        ask.leave(for: 5)
+        XCTAssertEqual(ask.unsure, 5); XCTAssertEqual(ask.given, 0); XCTAssertFalse(ask.isDue)
+        ask.forget()
+        XCTAssertNil(ask.unsure); XCTAssertEqual(ask.given, 0)
+        ask.leave(for: 10); ask.confirm(); ask.confirm()
+        XCTAssertNil(ask.unsure); XCTAssertEqual(ask.given, 10)
+        // Saved by a version without tips.
+        XCTAssertEqual(try JSONDecoder().decode(DonationAsk.self, from: Data(#"{"days":14,"isAnswered":false}"#.utf8)).isDue, true)
+    }
+
+    func testOnlyNewListenersAreWelcomed() throws {
+        XCTAssertFalse(SavedState().isWelcomed)
+        XCTAssertTrue(try JSONDecoder().decode(SavedState.self, from: Data(#"{"enabled":true}"#.utf8)).isWelcomed)
+    }
+
     func testDonationIsAskedOnceAfterTwoWeeksOfUse() throws {
         var state = SavedState()
         var utc = Calendar(identifier: .gregorian)

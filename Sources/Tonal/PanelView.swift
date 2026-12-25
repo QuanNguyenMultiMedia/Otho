@@ -7,9 +7,12 @@ struct PanelView: View {
     @State var naming = false
     @State var picking = false
     var isAdding = false
+    /// The tip that was just made, until its thanks are put away.
+    @State var thanked: Int?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
+            if !store.settings.isWelcomed { WelcomeSection(done: welcome).transition(Motion.opening) } else {
             notices
             if case .tasting(let test, let side) = store.listening {
                 TastingView(test: test, side: side).zIndex(1).transition(.opacity.animation(.easeOut(duration: 0.15)))
@@ -23,6 +26,7 @@ struct PanelView: View {
             SourceStrip().padding(.horizontal, Look.inset).padding(.top, Look.far)
             AppsList().padding(.horizontal, Look.inset).padding(.top, Look.far)
             footer.padding(.horizontal, Look.inset).padding(.top, Look.far).padding(.bottom, Look.apart)
+            }
         }
         .padding(.top, Look.apart)
         .frame(width: Look.width)
@@ -40,14 +44,15 @@ struct PanelView: View {
 
     /// What opens, closes, comes or goes in the panel.
     private struct Room: Equatable {
-        let naming: Bool, isTasting: Bool, needsPermission: Bool, asksDonation: Bool
+        let naming: Bool, isTasting: Bool, needsPermission: Bool, isWelcomed: Bool, asksDonation: Bool, unsure: Int?, thanked: Int?
         let expanded: Expansion?, error: Problem?, update: String?, apps: [String], presets: [String]
     }
 
     private var room: Room {
         var isTasting = false
         if case .tasting = store.listening { isTasting = true }
-        return Room(naming: naming, isTasting: isTasting, needsPermission: store.needsPermission, asksDonation: asksDonation, expanded: store.expanded, error: store.error,
+        return Room(naming: naming, isTasting: isTasting, needsPermission: store.needsPermission, isWelcomed: store.settings.isWelcomed,
+                    asksDonation: asksDonation, unsure: store.settings.donationAsk.unsure, thanked: thanked, expanded: store.expanded, error: store.error,
                     update: store.update, apps: store.apps.map(\.key), presets: store.settings.presets.map(\.name))
     }
 
@@ -65,11 +70,18 @@ struct PanelView: View {
     private var asksDonation: Bool { store.settings.donationAsk.isDue && store.error == nil && !store.needsPermission }
 
     @ViewBuilder private var notices: some View {
-        if asksDonation {
-            notice("Otho is free and takes donations.", color: .ink) {
-                Button("Donate") { store.settings.donationAsk.answer(); Donations.open() }
-                Button("No thanks") { store.settings.donationAsk.answer() }.buttonStyle(Word(quiet: true))
+        if let thanked {
+            // Up to the panel's top edge.
+            Thanks(line: "Your $\(thanked) keeps Otho free.", margin: Look.inset) { self.thanked = nil }
+                .padding(.horizontal, Look.inset).padding(.top, -Look.apart).padding(.bottom, Look.apart).transition(Motion.opening)
+        } else if let unsure = store.settings.donationAsk.unsure {
+            notice("Did your $\(unsure) tip go through?", color: .ink) {
+                Button("Yes") { store.settings.donationAsk.confirm(); thanked = unsure }
+                Button("No") { store.settings.donationAsk.forget() }.buttonStyle(Word(quiet: true))
             }
+        } else if asksDonation {
+            tips(close: ("No thanks", { store.settings.donationAsk.answer() }))
+                .padding(.horizontal, Look.inset).padding(.bottom, Look.far).transition(Motion.opening)
         }
         if let error = store.error {
             notice(error.text, color: .alarm) {
@@ -83,6 +95,21 @@ struct PanelView: View {
                 Button("Open Settings", action: SettingsPage.systemAudio.open)
             }
         }
+    }
+
+    /// The sounds are open when the panel first shows, as the first thing to do is to pick one.
+    private func welcome() {
+        withAnimation(Motion.reveal) { store.settings.isWelcomed = true; picking = true }
+    }
+
+    private func tips(close: (String, () -> Void)? = nil) -> some View {
+        let given = store.settings.donationAsk.given
+        return TipSection(title: given > 0 ? "Thank you" : "Otho is free", line: given > 0 ? "You have tipped $\(given)." : "Tips pay for the work on it.",
+                          options: Donations.options, give: { option in
+            store.settings.donationAsk.leave(for: Int(option.amount))
+            if store.expanded == .tips { store.expanded = nil }
+            Donations.open(option)
+        }, close: close)
     }
 
     private func notice(_ text: String, color: Color, @ViewBuilder action: () -> some View) -> some View {
@@ -100,13 +127,21 @@ struct PanelView: View {
             if store.expanded == .shortcuts {
                 SettingsSection().padding(.bottom, Look.far).transition(Motion.opening)
             }
+            if store.expanded == .tips {
+                tips().padding(.bottom, Look.far).transition(Motion.opening)
+            }
             HStack(alignment: .lastTextBaseline, spacing: Look.apart) {
                 Wordmark(height: 22)
                 Spacer()
                 if let update = store.update { Link("Get \(update)", destination: UpdateCheck.page).foregroundStyle(Color.signal).font(.otho(.body, bold: true)) }
                 Button(store.expanded == .shortcuts ? "Done" : "Settings") { store.expanded = store.expanded == .shortcuts ? nil : .shortcuts }
                     .contentTransition(.opacity)
-                Button("Donate", action: Donations.open)
+                Button(store.expanded == .tips ? "Close" : "Donate") {
+                    store.expanded = store.expanded == .tips ? nil : .tips
+                    // Otho's own question at the top is the same one.
+                    if asksDonation { store.settings.donationAsk.answer() }
+                }
+                .contentTransition(.opacity)
                 Button("Quit") { NSApp.terminate(nil) }
             }
             .buttonStyle(Word(quiet: true))

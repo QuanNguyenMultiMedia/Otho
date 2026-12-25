@@ -20,7 +20,7 @@ struct CurveEditor: View {
     @FocusState private var hasKeys: Bool
     /// Where the pointer is on the graph.
     @State private var over: CGPoint?
-    @State private var analyzer = SpectrumAnalyzer()
+    @State private var ring: CurvePlot.Ring?
     @State private var drag: Drag?
     @State private var hovered: UUID?
     /// The form stands up from the line when it first shows.
@@ -45,17 +45,8 @@ struct CurveEditor: View {
         GeometryReader { geo in
             let size = CGSize(width: geo.size.width, height: geo.size.height - scaleHeight), range = range
             ZStack(alignment: .topLeading) {
-                if let live, !reduceMotion {
-                    TimelineView(.animation(minimumInterval: 1 / 30)) { time in
-                        Canvas { ctx, size in
-                            drawSpectrum(ctx, size, analyzer.update(from: live.spectrum, sampleRate: live.sampleRate,
-                                                                    at: time.date.timeIntervalSinceReferenceDate))
-                        }
-                    }
-                    .frame(width: size.width, height: size.height)
-                    .allowsHitTesting(false)
-                }
-                CurvePlot(tone: isRisen ? tone.bands : [], foundation: isRisen ? foundation : [], axis: axis(size.width), range: range, isHeard: !isDimmed, labels: .otho(.small))
+                CurvePlot(tone: isRisen ? tone.bands : [], foundation: isRisen ? foundation : [], axis: axis(size.width), range: range, isHeard: !isDimmed, labels: .otho(.small),
+                          live: reduceMotion ? nil : live, ring: ring)
                     .frame(width: size.width, height: size.height)
                 ForEach([100.0, 1000, 10000], id: \.self) { freq in
                     Text(freq < 1000 ? "\(Int(freq))" : "\(Int(freq / 1000))k").font(.otho(.small)).foregroundStyle(Color.soft)
@@ -63,6 +54,10 @@ struct CurveEditor: View {
                 }
                 if let place = place(size, range) { ghost(place, size, range) }
                 ForEach(tone.bands) { band in handle(band, size, range) }
+            }
+            .onChange(of: selected) {
+                guard !reduceMotion, let band = tone.bands.first(where: { $0.id == selected }) else { return }
+                ring = .init(place: CGPoint(x: axis(size.width).x(band.frequency), y: y(Curve.level(band: band.id, in: tone.bands), size.height, range)))
             }
             .contentShape(Rectangle())
             .onContinuousHover { if case .active(let point) = $0 { over = point } else { over = nil } }
@@ -173,26 +168,6 @@ struct CurveEditor: View {
     private func axis(_ w: CGFloat) -> Axis { Axis(width: w, leading: Look.inset, trailing: Look.inset) }
     private func y(_ g: Double, _ h: CGFloat, _ range: Double) -> CGFloat { h / 2 - CGFloat(min(max(g / range, -1), 1)) * h / 2 }
     private func g(_ y: CGFloat, _ h: CGFloat, _ range: Double) -> Double { min(max(Double((h / 2 - y) / (h / 2)) * range, -range), range) }
-
-    /// The live output, a second form standing on the same line, behind the curve.
-    private func drawSpectrum(_ ctx: GraphicsContext, _ size: CGSize, _ levels: [Double]) {
-        guard levels.count > 2, levels.contains(where: { $0 > 0.01 }) else { return }
-        let last = levels.count - 1, zero = size.height / 2
-        let points = levels.indices.map { i in
-            let level = (levels[max(i - 1, 0)] + 2 * levels[i] + levels[min(i + 1, last)]) / 4
-            return CGPoint(x: Look.inset + (size.width - 2 * Look.inset) * CGFloat(i) / CGFloat(last), y: zero * (1 - level))
-        }
-        var form = Path()
-        form.move(to: CGPoint(x: 0, y: zero))
-        form.addLine(to: CGPoint(x: 0, y: points[0].y))
-        form.addLine(to: points[0])
-        for (a, b) in zip(points, points.dropFirst()) { form.addQuadCurve(to: CGPoint(x: (a.x + b.x) / 2, y: (a.y + b.y) / 2), control: a) }
-        form.addLine(to: points[last])
-        form.addLine(to: CGPoint(x: size.width, y: points[last].y))
-        form.addLine(to: CGPoint(x: size.width, y: zero))
-        form.closeSubpath()
-        ctx.fill(form, with: .color(.ink.opacity(0.06)))
-    }
 }
 
 struct BandControls: View {

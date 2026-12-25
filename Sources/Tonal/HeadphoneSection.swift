@@ -5,6 +5,7 @@ import TonalCore
 struct HeadphoneSection: View {
     @EnvironmentObject var store: Store
     @ObservedObject var catalog: CatalogLoader
+    var close: (name: String, action: () -> Void)?
     @State private var query = ""
     @State private var picking: Headphone.ID?
     @FocusState private var focused: Bool
@@ -46,7 +47,7 @@ struct HeadphoneSection: View {
                 Button("Import file…") { store.importCorrection() }
                 if store.profile.correction != nil { Button("Remove") { store.setCorrection(nil) } }
                 Spacer()
-                Button("Close") { store.expanded = nil }.buttonStyle(Word(quiet: true))
+                Button(close?.name ?? "Close") { if let close { close.action() } else { store.expanded = nil } }.buttonStyle(Word(quiet: true))
             }
             .buttonStyle(Word())
             .padding(.top, Look.near)

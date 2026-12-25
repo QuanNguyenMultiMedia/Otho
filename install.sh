@@ -8,6 +8,7 @@ mkdir -p $APP/Contents/MacOS $APP/Contents/Resources
 cp .build/release/Otho $APP/Contents/MacOS/
 cp Info.plist $APP/Contents/
 cp art/logo/Otho.icns $APP/Contents/Resources/
+./shader.sh $APP/Contents/Resources || echo "No Metal compiler: the curve stays one flat red. To get it: xcodebuild -downloadComponent MetalToolchain" >&2
 # Sign with a stable identity: macOS ties the audio-capture permission to the signature's designated
 # requirement. Ad-hoc signing changes it on every build, the grant stops matching, and taps hang ~90 s then stay silent.
 # `find-identity -v` still lists certificates Apple has revoked, and a revoked signature makes launchd refuse to

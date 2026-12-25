@@ -6,13 +6,15 @@ struct Face: View, Animatable {
     static let size: CGFloat = 80
 
     let ground: Color
+    let ink: Color
     /// 0 with the earbud out, 1 with it in. In between it slides through the edge of the head.
     private var worn: Double
     /// 0 out of the sound, 1 in it.
     private var lit: Double
 
-    init(wearing: Bool, isHeard: Bool, ground: Color) {
+    init(wearing: Bool, isHeard: Bool, ground: Color, ink: Color = .signal) {
         self.ground = ground
+        self.ink = ink
         worn = wearing ? 1 : 0
         lit = isHeard ? 1 : 0
     }
@@ -28,7 +30,7 @@ struct Face: View, Animatable {
             let scale = min(size.width / 432, size.height / 412)
             ctx.translateBy(x: size.width / 2 - 11 * scale, y: size.height / 2)
             ctx.scaleBy(x: scale, y: scale)
-            ctx.fill(Self.head, with: .color(Color.off.mix(with: .signal, by: min(max(lit, 0), 1))))
+            ctx.fill(Self.head, with: .color(Color.off.mix(with: ink, by: min(max(lit, 0), 1))))
             if worn > 0 {
                 ctx.fill(Self.bud.applying(.init(translationX: (worn - 1) * 230, y: (worn - 1) * 110)), with: .color(ground))
             }

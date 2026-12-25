@@ -12,6 +12,8 @@ public struct SavedState: Codable, Equatable, Sendable {
     public var presets: [Preset] = []
     public var shortcuts: [ShortcutAction: Shortcut] = [:]
     public var donationAsk = DonationAsk()
+    /// The first screens are done. Whoever has settings from before them needs none.
+    public var isWelcomed = false
 
     public init() {}
 
@@ -38,6 +40,7 @@ public struct SavedState: Codable, Equatable, Sendable {
             ShortcutAction(rawValue: name).map { ($0, s) }
         })
         donationAsk = read(DonationAsk.self, .donationAsk) ?? DonationAsk()
+        isWelcomed = read(Bool.self, .isWelcomed) ?? true
     }
 
     private static let key = "settings"

@@ -12,6 +12,7 @@ cp "$(swift build -c release --arch arm64 --arch x86_64 --show-bin-path)/Otho" $
 strip -S -x $APP/Contents/MacOS/Otho
 cp Info.plist $APP/Contents/
 cp art/logo/Otho.icns $APP/Contents/Resources/
+./shader.sh $APP/Contents/Resources
 codesign --force --options runtime --sign - $APP
 codesign --verify --strict $APP
 ditto -c -k --keepParent $APP build/Otho.zip

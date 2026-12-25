@@ -7,7 +7,7 @@ let package = Package(
     products: [.executable(name: "Otho", targets: ["Tonal"])],
     targets: [
         .target(name: "TonalCore", path: "Sources/TonalCore"),
-        .executableTarget(name: "Tonal", dependencies: ["TonalCore"], path: "Sources/Tonal"),
+        .executableTarget(name: "Tonal", dependencies: ["TonalCore"], path: "Sources/Tonal", exclude: ["Face/Form.metal"]),
         .testTarget(name: "TonalCoreTests", dependencies: ["TonalCore"], path: "Tests/TonalCoreTests"),
     ],
     swiftLanguageModes: [.v5]

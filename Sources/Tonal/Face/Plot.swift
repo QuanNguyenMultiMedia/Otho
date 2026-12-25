@@ -6,6 +6,8 @@ import TonalCore
 
 extension Color {
     static let signal = pair(light: 0xE8272B, dark: 0xF53B3D)
+    /// The red where the music is.
+    static let lit = pair(light: 0xFF7A4D, dark: 0xFF8A5C)
     static let ground = pair(light: 0xFFFFFF, dark: 0x0E0E0E)
     static let ink = pair(light: 0x111111, dark: 0xFFFFFF)
     static let soft = pair(light: 0x737373, dark: 0x8C8C8C)
@@ -68,8 +70,23 @@ struct CurvePlot: View, Animatable {
     var curves: Samples
     let axis: Axis
     let labels: Font
+    /// The music, while there is some to show.
+    var live: DSP?
+    /// The point that was just taken.
+    var ring: Ring?
+    /// Where the head is, as the red comes from there.
+    var head = UnitPoint.topLeading
+    @State private var analyzer = SpectrumAnalyzer()
+    @State private var isSounding = false
+    @State private var isRinging = false
 
-    init(tone: [Band], foundation: [Band] = [], axis: Axis, range: Double, isHeard: Bool, labels: Font) {
+    struct Ring: Equatable {
+        static let length = 1.2
+        let place: CGPoint
+        var start = Date.now
+    }
+
+    init(tone: [Band], foundation: [Band] = [], axis: Axis, range: Double, isHeard: Bool, labels: Font, live: DSP? = nil, ring: Ring? = nil, head: UnitPoint = .topLeading) {
         let places = (0..<Self.count).map { axis.unbound(axis.width * CGFloat($0) / CGFloat(Self.count - 1)) }
         func levels(_ bands: [Band], _ ear: Channel) -> [Double] {
             let filters = Curve.heard(bands, in: ear).map { Biquad($0, sampleRate: Curve.referenceRate) }
@@ -78,6 +95,9 @@ struct CurvePlot: View, Animatable {
         curves = Samples(values: levels(tone, .left) + levels(tone, .right) + levels(foundation, .left) + levels(foundation, .right) + [range, isHeard ? 1 : 0])
         self.axis = axis
         self.labels = labels
+        self.live = live
+        self.ring = ring
+        self.head = head
     }
 
     /// Decibels from the middle to the top that show these bands whole.
@@ -104,7 +124,65 @@ struct CurvePlot: View, Animatable {
     }
 
     var body: some View {
+        // Redrawn only while something moves; in silence it just looks for sound a few times a second.
+        TimelineView(.animation(minimumInterval: isRinging ? 1 / 60 : isSounding ? 1 / 30 : 1 / 4, paused: live == nil && !isRinging)) { time in
+            let music = music(at: time.date)
+            drawing(music, at: time.date).onChange(of: music.contains { $0 > 0.01 }, initial: true) { isSounding = $1 }
+        }
+        .task(id: ring) {
+            guard let ring else { return }
+            isRinging = true
+            try? await Task.sleep(for: .seconds(Ring.length + ring.start.timeIntervalSinceNow))
+            if !Task.isCancelled { isRinging = false }
+        }
+        .task { try? await Self.shader(size: CGSize(width: 1, height: 1)).compile(as: .shapeStyle) }
+    }
+
+    static let silence = [Float](repeating: 0, count: SpectrumAnalyzer.points)
+
+    private func music(at time: Date) -> [Float] {
+        guard let live else { return Self.silence }
+        let levels = analyzer.update(from: live.spectrum, sampleRate: live.sampleRate, at: time.timeIntervalSinceReferenceDate), last = levels.count - 1
+        return levels.indices.map { Float((levels[max($0 - 1, 0)] + 2 * levels[$0] + levels[min($0 + 1, last)]) / 4) }
+    }
+
+    /// False where the shader wasn't built; the red is then flat.
+    static let hasShader = Bundle.main.url(forResource: "default", withExtension: "metallib") != nil
+
+    /// The red of Face/Form.metal.
+    static func ink(size: CGSize, axis: Axis? = nil, heard: Double, head: UnitPoint, ring: Ring? = nil, at time: Date = .now, music: [Float] = silence, off: Color = .off) -> GraphicsContext.Shading {
+        hasShader ? .shader(shader(size: size, axis: axis, heard: heard, head: head, ring: ring, at: time, music: music, off: off))
+            : .color(off.mix(with: .signal, by: min(max(heard, 0), 1)))
+    }
+
+    private static func shader(size: CGSize, axis: Axis? = nil, heard: Double = 1, head: UnitPoint = .topLeading, ring: Ring? = nil, at time: Date = .now, music: [Float] = silence, off: Color = .off) -> Shader {
+        let age = ring.map { max(time.timeIntervalSince($0.start), 0) } ?? Ring.length
+        return ShaderLibrary.default.soundForm(.float2(size), .float2(axis?.leading ?? 0, axis?.trailing ?? 0), .color(off), .color(.signal), .color(.lit), .float(heard),
+                                               .float2(head.x, head.y), .float4(ring?.place.x ?? 0, ring?.place.y ?? 0, age, age < Ring.length ? 1 : 0), .floatArray(music))
+    }
+
+    /// The live output, a second form standing on the same line, behind the curve.
+    private func drawMusic(_ ctx: GraphicsContext, _ size: CGSize, _ levels: [Float]) {
+        guard levels.contains(where: { $0 > 0.01 }) else { return }
+        let last = levels.count - 1, zero = size.height / 2
+        let points = levels.indices.map { i in
+            CGPoint(x: axis.leading + (size.width - axis.leading - axis.trailing) * CGFloat(i) / CGFloat(last), y: zero * (1 - CGFloat(levels[i])))
+        }
+        var form = Path()
+        form.move(to: CGPoint(x: 0, y: zero))
+        form.addLine(to: CGPoint(x: 0, y: points[0].y))
+        form.addLine(to: points[0])
+        for (a, b) in zip(points, points.dropFirst()) { form.addQuadCurve(to: CGPoint(x: (a.x + b.x) / 2, y: (a.y + b.y) / 2), control: a) }
+        form.addLine(to: points[last])
+        form.addLine(to: CGPoint(x: size.width, y: points[last].y))
+        form.addLine(to: CGPoint(x: size.width, y: zero))
+        form.closeSubpath()
+        ctx.fill(form, with: .color(.ink.opacity(0.06)))
+    }
+
+    private func drawing(_ music: [Float], at time: Date) -> some View {
         Canvas { ctx, size in
+            drawMusic(ctx, size, music)
             let n = Self.count, range = curves.values[4 * n], heard = min(max(curves.values[4 * n + 1], 0), 1), zero = size.height / 2
             let y = { (db: Double) in zero - CGFloat(min(max(db / range, -1), 1)) * zero }
             func points(_ curve: Int) -> [CGPoint] {
@@ -122,7 +200,7 @@ struct CurvePlot: View, Animatable {
             let base = Path { $0.move(to: CGPoint(x: 0, y: zero)); $0.addLine(to: CGPoint(x: size.width, y: zero)) }
             var on = ctx
             on.clip(to: form)
-            ctx.fill(form, with: .color(Color.off.mix(with: .signal, by: heard)))
+            ctx.fill(form, with: Self.ink(size: size, axis: axis, heard: heard, head: head, ring: ring, at: time, music: music))
             /// Once for the field and once, in the ground's colour while it is red, for the part on the form.
             func both(_ color: Color, _ draw: (GraphicsContext, Color) -> Void) { draw(ctx, color); draw(on, .ink.mix(with: .ground, by: heard)) }
 

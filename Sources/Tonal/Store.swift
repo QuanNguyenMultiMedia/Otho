@@ -25,6 +25,7 @@ enum Expansion: Equatable {
     case output
     case shortcuts
     case headphones
+    case tips
     case app(String)
 }
 
@@ -76,8 +77,8 @@ final class Store: ObservableObject {
             needsPermission = permission != .granted
             // No route will come to lift it.
             if needsPermission { Watchdog.liftMute() }
-            // Once refused, macOS answers for the person without asking again.
-            if permission == .unasked { CapturePermission.request { [weak self] in self?.onPermissionAnswer?() } }
+            // A new listener is told why first.
+            if permission == .unasked, settings.isWelcomed { askPermission() }
         }
         refreshApps()
         refreshOutputs()
@@ -127,6 +128,9 @@ final class Store: ObservableObject {
     }
     private var activity: NSObjectProtocol?
 
+    /// Once refused, macOS answers for the person without asking again.
+    func askPermission() { CapturePermission.request { [weak self] in self?.onPermissionAnswer?() } }
+
     /// A lock that macOS drops with the process, however it ends. Two copies opened at once can't both stand back.
     private static func isOnlyCopy() -> Bool {
         let others = NSRunningApplication.runningApplications(withBundleIdentifier: Bundle.main.bundleIdentifier ?? "").filter { $0.processIdentifier != getpid() }
@@ -139,7 +143,8 @@ final class Store: ObservableObject {
 
     #if DEBUG
     /// A store with fixed content for `--snapshot`.
-    init(fixture: SavedState, outputUID: String, outputName: String, apps: [AudioApp], outputs: [OutputDevice] = []) {
+    init(fixture: SavedState, outputUID: String, outputName: String, apps: [AudioApp], outputs: [OutputDevice] = [], needsPermission: Bool = false) {
+        self.needsPermission = needsPermission
         self.outputs = outputs
         output = outputs.first?.id ?? 0
         isLive = false

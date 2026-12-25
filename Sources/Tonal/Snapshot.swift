@@ -16,16 +16,16 @@ enum Snapshot {
         _ = NSApplication.shared
         for (name, prepare) in states {
             for dark in [true, false] {
-                let store = makeStore()
+                let store = makeStore(needsPermission: name == "welcome")
                 prepare(store)
-                let host = NSHostingView(rootView: PanelView(selected: name == "bands" ? store.profile.tone.bands.last?.id : nil, naming: name == "naming", picking: name == "sounds", isAdding: name == "adding").environmentObject(store).environment(\.controlActiveState, .key).background(Color.ground))
+                let host = NSHostingView(rootView: PanelView(selected: name == "bands" ? store.profile.tone.bands.last?.id : nil, naming: name == "naming", picking: name == "sounds", isAdding: name == "adding", thanked: name == "thanks" ? 5 : nil).environmentObject(store).environment(\.controlActiveState, .key).background(Color.ground))
                 host.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
                 let window = NSWindow(contentRect: .init(origin: .init(x: -5000, y: -5000), size: host.fittingSize),
                                       styleMask: .borderless, backing: .buffered, defer: false)
                 window.appearance = host.appearance
                 window.contentView = host
                 window.orderFrontRegardless()
-                RunLoop.main.run(until: Date().addingTimeInterval(1))   // the form has stood up
+                RunLoop.main.run(until: Date().addingTimeInterval(1.6))   // the form has stood up
                 window.setContentSize(host.fittingSize)
                 RunLoop.main.run(until: Date().addingTimeInterval(0.1))
                 picture(of: host, scale: 2, to: folder.appendingPathComponent("\(name)-\(dark ? "dark" : "light").png"))
@@ -48,6 +48,15 @@ enum Snapshot {
     private static func picture(of host: NSView, scale: CGFloat, to file: URL) {
         // Its size is part of what moves: settle it before the picture is measured.
         host.layoutSubtreeIfNeeded()
+        // The window server has what the graphics chip drew. The view alone doesn't.
+        if let window = host.window, let copy = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "CGWindowListCreateImage") {
+            typealias Copy = @convention(c) (CGRect, UInt32, UInt32, UInt32) -> Unmanaged<CGImage>?
+            CATransaction.flush()
+            if let image = unsafeBitCast(copy, to: Copy.self)(.null, 8, UInt32(window.windowNumber), 1 | 8)?.takeRetainedValue(), image.width > 1 {
+                try? NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:])?.write(to: file)
+                return
+            }
+        }
         guard let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(host.bounds.width * scale), pixelsHigh: Int(host.bounds.height * scale),
                                          bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
                                          colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0) else { exit(1) }
@@ -169,15 +178,21 @@ enum Snapshot {
         }),
         ("headphones", { $0.expanded = .headphones }),
         ("donate", { s in for day in 0..<14 { s.settings.donationAsk.ran(on: Date(timeIntervalSince1970: Double(day) * 86_400)) } }),
+        ("welcome", { $0.settings.isWelcomed = false }),
+        ("headphones-first", { $0.settings.isWelcomed = false; $0.profile.correction = nil }),
+        ("tip-question", { $0.settings.donationAsk.leave(for: 5) }),
+        ("thanks", { _ in }),
+        ("tips", { $0.expanded = .tips }),
         ("tasting", { $0.startTasting() }),
         ("app", { $0.expanded = .app("com.apple.Music") }),
-        ("speakers", { s in s.settings = SavedState() }),
+        ("speakers", { s in s.settings = SavedState(); s.settings.isWelcomed = true }),
         ("error", { $0.error = Problem("Audio capture is off. Allow Otho under Screen & System Audio Recording. (-1)", page: .systemAudio) }),
         ("unusable", { $0.error = .unusableOutput }),
     ]
 
-    private static func makeStore() -> Store {
+    private static func makeStore(needsPermission: Bool = false) -> Store {
         var settings = SavedState()
+        settings.isWelcomed = true
         settings.levels = true
         settings.ducks = true
         let correction = Preset(name: "Sennheiser HD 650", bands: [
@@ -195,7 +210,7 @@ enum Snapshot {
             app("com.apple.FaceTime", "FaceTime", "/System/Applications/FaceTime.app", call: true),
             app("com.apple.Music", "Music", "/System/Applications/Music.app"),
             app("com.apple.Safari", "Safari", "/System/Cryptexes/App/System/Applications/Safari.app"),
-        ], outputs: [OutputDevice(id: 1, name: "FiiO KA11"), OutputDevice(id: 2, name: "Mac mini Speakers"), OutputDevice(id: 3, name: "Studio Display")])
+        ], outputs: [OutputDevice(id: 1, name: "FiiO KA11"), OutputDevice(id: 2, name: "Mac mini Speakers"), OutputDevice(id: 3, name: "Studio Display")], needsPermission: needsPermission)
         store.catalog.use(HeadphoneCatalog(markdown: ["AKG K371", "Apple AirPods Max", "Beyerdynamic DT 770 Pro (80 Ohm)",
                                                       "FiiO FT3 (350 Ohm)", "FiiO FH3", "Moondrop Aria", "Sennheiser HD 600", "Sennheiser HD 650"]
             .map { "- [\($0)](./x/\($0))" }.joined(separator: "\n")))
