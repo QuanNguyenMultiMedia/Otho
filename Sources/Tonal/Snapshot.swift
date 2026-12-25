@@ -9,7 +9,7 @@ enum Snapshot {
         let args = CommandLine.arguments
         if let i = args.firstIndex(of: "--snapshot"), i + 1 < args.count { MainActor.assumeIsolated { render(to: URL(fileURLWithPath: args[i + 1])) } }
         if args.contains("--keys") { MainActor.assumeIsolated { pressKeys() } }
-        if let i = args.firstIndex(of: "--motion"), i + 1 < args.count { MainActor.assumeIsolated { film(to: URL(fileURLWithPath: args[i + 1])) } }
+        if let i = args.firstIndex(of: "--motion"), i + 1 < args.count { MainActor.assumeIsolated { film(to: URL(fileURLWithPath: args[i + 1]), only: i + 2 < args.count ? args[i + 2] : nil) } }
     }
 
     private static func render(to folder: URL) {
@@ -96,8 +96,8 @@ enum Snapshot {
         exit(failed ? 1 : 0)
     }
 
-    /// `--motion <folder>`: the real panel, off the screen, changing; a picture every few hundredths of a second.
-    private static func film(to folder: URL) {
+    /// `--motion <folder> [name]`: the real panel, off the screen, changing; a picture every few hundredths of a second.
+    private static func film(to folder: URL, only: String?) {
         _ = NSApplication.shared
         let changes: [(String, PanelView, (Store) -> Void, ((Store) -> Void)?)] = [
             // Without a change of its own: a click, on the sound's name or on the plus.
@@ -107,6 +107,9 @@ enum Snapshot {
             ("band-open", PanelView(), { _ in }, nil),
             ("headphones", PanelView(), { _ in }, { $0.expanded = .headphones }),
             ("open", PanelView(), { _ in }, { _ in }),
+            ("splash", PanelView(isFirst: true), { _ in }, { _ in }),
+            ("splash-welcome", PanelView(isFirst: true), { $0.settings.isWelcomed = false }, { _ in }),
+            ("thanks", PanelView(thanked: 5), { _ in }, { _ in }),
             ("sound", PanelView(picking: true), { _ in }, { $0.profile.tone = Preset.builtIn[1].following($0.profile.tone) }),
             ("pick", PanelView(picking: true), { _ in }, { s in withAnimation(Motion.swing) { s.profile.tone = Preset.builtIn[1].following(s.profile.tone) } }),
             ("tasting-end", PanelView(), { $0.startTasting() }, { $0.listening = .normal }),
@@ -119,14 +122,14 @@ enum Snapshot {
             ("answer", PanelView(), { $0.startTasting() }, { $0.answer(.a) }),
             ("remove", PanelView(), { _ in }, { s in withAnimation(Motion.swing) { _ = s.profile.tone.bands.remove(at: 4) } }),
         ]
-        for (name, view, prepare, change) in changes {
-            let store = makeStore()
+        for (name, view, prepare, change) in changes where only.map(name.hasPrefix) ?? true {
+            let store = makeStore(needsPermission: name == "splash-welcome"), isSeenFromStart = ["open", "splash", "splash-welcome", "thanks"].contains(name)
             prepare(store)
             let room = NSRect(x: -6000, y: -6000, width: 2000, height: 1600)
             let panel = StatusPanel.makePanel(store: store, left: room.minX, top: room.maxY, room: room, content: view)
             panel.isFilmed = true
             panel.orderFrontRegardless()
-            if name != "open" { RunLoop.main.run(until: Date().addingTimeInterval(1)) }
+            if !isSeenFromStart { RunLoop.main.run(until: Date().addingTimeInterval(1)) }
             let start = Date(), click = name.hasPrefix("band") ? CGPoint(x: 400, y: 94) : CGPoint(x: 180, y: 55)
             if let change { change(store) } else {
                 for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
@@ -135,7 +138,7 @@ enum Snapshot {
                     RunLoop.main.run(until: Date().addingTimeInterval(0.1))
                 }
             }
-            for frame in 0..<12 {
+            for frame in 0..<(isSeenFromStart ? 36 : 12) {
                 RunLoop.main.run(until: start.addingTimeInterval(Double(frame) * 0.05 + 0.01))
                 let time = Int(Date().timeIntervalSince(start) * 1000)
                 if let host = panel.contentView { picture(of: host, scale: 1, to: folder.appendingPathComponent(String(format: "%@-%03d.png", name, time))) }

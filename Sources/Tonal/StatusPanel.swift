@@ -9,6 +9,7 @@ final class StatusPanel: NSObject, NSWindowDelegate {
     private let store: Store
     private let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
     private var panel: Panel?
+    private var hasOpened = false
     private var clicks: Any?
     private var standing: AnyCancellable?
 
@@ -86,7 +87,8 @@ final class StatusPanel: NSObject, NSWindowDelegate {
         let isPlaced = icon.frame.minY > room.midY && icon.frame.maxY <= screen.frame.maxY
         let top = isPlaced ? min(icon.frame.minY, room.maxY) : room.maxY
         let left = isPlaced ? icon.frame.minX : room.maxX
-        let panel = Self.makePanel(store: store, left: left, top: top, room: room)
+        let panel = Self.makePanel(store: store, left: left, top: top, room: room, content: PanelView(isFirst: !hasOpened))
+        hasOpened = true
         panel.dismiss = { [weak self] in self?.close() }
         panel.delegate = self
         self.panel = panel

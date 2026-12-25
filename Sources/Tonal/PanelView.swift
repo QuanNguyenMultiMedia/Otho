@@ -9,6 +9,8 @@ struct PanelView: View {
     var isAdding = false
     /// The tip that was just made, until its thanks are put away.
     @State var thanked: Int?
+    /// The first time the panel shows after Otho starts.
+    var isFirst = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -35,6 +37,7 @@ struct PanelView: View {
         .animation(Motion.reveal, value: room)
         .onChange(of: store.outputUID) { withAnimation(Motion.reveal) { selected = nil; naming = false } }
         .background { undoKeys }
+        .splash(isOn: store.settings.isWelcomed ? store.settings.enabled && store.listening == .normal : !store.needsPermission, plays: isFirst)
     }
 
     /// What the curve and the head stand for besides the bands being edited, whoever changes it.
@@ -156,7 +159,7 @@ struct EqualizerButton: View {
     var body: some View {
         let isHeard = store.settings.enabled && store.listening == .normal
         Button { store.settings.enabled.toggle() } label: {
-            Face(wearing: isHeard, isHeard: isHeard, ground: .ground).frame(height: Face.size).nods(at: store.profile.tone.name)
+            Face(wearing: isHeard, isHeard: isHeard, ground: .ground).frame(height: Face.size).nods(at: store.profile.tone.name).isHead()
         }
         .buttonStyle(Press()).help("Equalizer")
         .accessibilityLabel("Equalizer").accessibilityAddTraits(store.settings.enabled ? .isSelected : [])

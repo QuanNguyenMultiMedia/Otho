@@ -156,9 +156,9 @@ struct CurvePlot: View, Animatable {
     }
 
     private static func shader(size: CGSize, axis: Axis? = nil, heard: Double = 1, head: UnitPoint = .topLeading, ring: Ring? = nil, at time: Date = .now, music: [Float] = silence, off: Color = .off) -> Shader {
-        let age = ring.map { max(time.timeIntervalSince($0.start), 0) } ?? Ring.length
+        let age = ring.map { time.timeIntervalSince($0.start) } ?? Ring.length
         return ShaderLibrary.default.soundForm(.float2(size), .float2(axis?.leading ?? 0, axis?.trailing ?? 0), .color(off), .color(.signal), .color(.lit), .float(heard),
-                                               .float2(head.x, head.y), .float4(ring?.place.x ?? 0, ring?.place.y ?? 0, age, age < Ring.length ? 1 : 0), .floatArray(music))
+                                               .float2(head.x, head.y), .float4(ring?.place.x ?? 0, ring?.place.y ?? 0, max(age, 0), age >= 0 && age < Ring.length ? 1 : 0), .floatArray(music))
     }
 
     /// The live output, a second form standing on the same line, behind the curve.

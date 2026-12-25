@@ -31,6 +31,8 @@ struct Face: View, Animatable {
             ctx.translateBy(x: size.width / 2 - 11 * scale, y: size.height / 2)
             ctx.scaleBy(x: scale, y: scale)
             ctx.fill(Self.head, with: .color(Color.off.mix(with: ink, by: min(max(lit, 0), 1))))
+            // The lines run past the edge; on another colour that would show.
+            ctx.clip(to: Self.head)
             if worn > 0 {
                 ctx.fill(Self.bud.applying(.init(translationX: (worn - 1) * 230, y: (worn - 1) * 110)), with: .color(ground))
             }

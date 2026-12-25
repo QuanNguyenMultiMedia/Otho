@@ -15,13 +15,12 @@ struct Greeting: View {
     var body: some View {
         let layout = isRow ? AnyLayout(HStackLayout(spacing: Look.near * 1.5)) : AnyLayout(VStackLayout(alignment: .leading, spacing: Look.apart))
         layout {
-            Face(wearing: isWearing, isHeard: isWearing, ground: .ground).frame(height: size).nods(at: isWearing).accessibilityHidden(true)
+            Face(wearing: isWearing, isHeard: isWearing, ground: .ground).frame(height: size).nods(at: isWearing).accessibilityHidden(true).isHead()
             VStack(alignment: .leading, spacing: isRow ? Look.tight : Look.near) {
-                Text(title).font(.otho(isRow ? .lead : .display, bold: true)).lineSpacing(2).minimumScaleFactor(0.7).accessibilityAddTraits(.isHeader)
-                Text(line).font(.otho(.body)).lineSpacing(4).foregroundStyle(Color.soft)
+                Text(title).font(.otho(isRow ? .lead : .display, bold: true)).lineSpacing(2).minimumScaleFactor(0.7).accessibilityAddTraits(.isHeader).turns(with: title).comes(0)
+                Text(line).font(.otho(.body)).lineSpacing(4).foregroundStyle(Color.soft).turns(with: line).comes(1)
             }
             .fixedSize(horizontal: false, vertical: true)
-            .turns(with: title)
         }
     }
 }
@@ -91,6 +90,8 @@ struct Thanks: View {
     var foot: CGFloat = 0
     let done: () -> Void
     @State private var isIn = false
+    /// The ring that leaves the head once the red has filled the place.
+    @State private var ring = Date.now.addingTimeInterval(0.6)
 
     var body: some View {
         HStack(spacing: Look.near * 1.5) {
@@ -107,18 +108,14 @@ struct Thanks: View {
         .foregroundStyle(.white)
         .opacity(isIn ? 1 : 0).animation(.easeOut(duration: 0.25).delay(Motion.isReduced ? 0 : 0.3), value: isIn)
         .padding(.vertical, Look.apart)
-        .background { Flood(heard: isIn ? 1 : 0).animation(Motion.flood, value: isIn).ignoresSafeArea().padding(.horizontal, -margin).padding(.bottom, -foot) }
-        .onAppear { isIn = true }
-    }
-
-    private struct Flood: View, Animatable {
-        var heard: Double
-        nonisolated var animatableData: Double { get { heard } set { heard = newValue } }
-
-        var body: some View {
-            Canvas { ctx, size in
-                ctx.fill(Path(CGRect(origin: .zero, size: size)), with: CurvePlot.ink(size: size, heard: heard, head: UnitPoint(x: 0.16, y: 0.5), off: .ground))
+        .background {
+            GeometryReader { space in
+                let head = UnitPoint(x: 0.16, y: 0.5)
+                Flood(heard: isIn ? 1 : 0, head: head, ring: .init(place: CGPoint(x: head.x * space.size.width, y: head.y * space.size.height), start: ring), off: .ground)
+                    .animation(Motion.flood, value: isIn)
             }
+            .ignoresSafeArea().padding(.horizontal, -margin).padding(.bottom, -foot)
         }
+        .onAppear { isIn = true }
     }
 }

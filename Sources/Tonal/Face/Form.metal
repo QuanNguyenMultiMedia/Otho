@@ -8,10 +8,10 @@ using namespace metal;
 /// - levels: the music from low to high, 0 to 1, between the two margins.
 [[ stitchable ]] half4 soundForm(float2 p, float2 size, float2 margins, half4 off, half4 red, half4 light, float heard, float2 head, float4 ring,
                                  device const float *levels, int count) {
-    // How far the red has come, its edge a little uneven.
+    // How far the red has come, its edge a little uneven: in proportion, so near the head it stays round.
     float2 way = p - head * size;
     float turn = atan2(way.y, way.x);
-    float far = length(way) / length(size) + 0.025 * sin(turn * 9) + 0.015 * sin(turn * 23 + 1.7);
+    float far = length(way) / length(size) * (1 + 0.04 * sin(turn * 3) + 0.02 * sin(turn * 7 + 1.7));
     float edge = 0.12, front = mix(-0.05, 1.05 + edge, saturate(heard));
     float inked = 1 - smoothstep(front - edge, front, far);
 
@@ -32,5 +32,7 @@ using namespace metal;
     half3 ink = mix(red.rgb, light.rgb, half(saturate(glow + wave * 0.9)));
     // Half a step of one colour, so the shade has no bands.
     float grain = fract(52.9829189 * fract(dot(p, float2(0.06711056, 0.00583715)))) - 0.5;
-    return half4(mix(off.rgb, ink, half(inked)) + half(grain / 255), 1);
+    // Over something else `off` is clear, and the red is as solid as it is inked.
+    half solid = mix(off.a, half(1), half(inked));
+    return half4(mix(off.rgb, ink, half(inked)) + half(grain / 255) * solid, solid);
 }

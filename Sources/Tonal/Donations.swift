@@ -28,7 +28,7 @@ struct WelcomeSection: View {
                     Spacer()
                     Button("Quit") { NSApp.terminate(nil) }.buttonStyle(Word(quiet: true))
                 }
-                .transition(Motion.opening)
+                .comes(2).transition(Motion.opening)
             } else {
                 HeadphoneSection(catalog: store.catalog, close: ("Skip", done)).transition(Motion.opening)
             }

@@ -25,6 +25,7 @@ struct CurveEditor: View {
     @State private var hovered: UUID?
     /// The form stands up from the line when it first shows.
     @State private var isRisen = false
+    @Environment(\.isOpening) private var isOpening
 
     /// Taken at mouse down. The scale is held so it doesn't run away from the pointer; travel is measured on the screen
     /// because selecting a band resizes the window, which shifts the gesture's own coordinates.
@@ -72,7 +73,7 @@ struct CurveEditor: View {
         .onKeyPress(keys: [.leftArrow, .rightArrow, .upArrow, .downArrow, .delete, "\u{7F}", .deleteForward, .tab, "\u{19}"], action: press)
         .onChange(of: selected) { if selected != nil { hasKeys = true } }
         .onAppear {
-            withAnimation(Motion.swing) { isRisen = true }
+            withAnimation(Motion.swing?.delay(isOpening ? Splash.uncovered : 0)) { isRisen = true }
             hasKeys = true
         }
     }
