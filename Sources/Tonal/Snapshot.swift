@@ -7,14 +7,15 @@ import TonalCore
 enum Snapshot {
     nonisolated static func runIfAsked() {
         let args = CommandLine.arguments
-        if let i = args.firstIndex(of: "--snapshot"), i + 1 < args.count { MainActor.assumeIsolated { render(to: URL(fileURLWithPath: args[i + 1])) } }
+        if let i = args.firstIndex(of: "--snapshot"), i + 1 < args.count { MainActor.assumeIsolated { render(to: URL(fileURLWithPath: args[i + 1]), only: i + 2 < args.count ? args[i + 2] : nil) } }
         if args.contains("--keys") { MainActor.assumeIsolated { pressKeys() } }
         if let i = args.firstIndex(of: "--motion"), i + 1 < args.count { MainActor.assumeIsolated { film(to: URL(fileURLWithPath: args[i + 1]), only: i + 2 < args.count ? args[i + 2] : nil) } }
     }
 
-    private static func render(to folder: URL) {
+    /// `--snapshot <folder> [name]`: a picture of every state of the panel, or of those whose name starts so.
+    private static func render(to folder: URL, only: String?) {
         _ = NSApplication.shared
-        for (name, prepare) in states {
+        for (name, prepare) in states where only.map(name.hasPrefix) ?? true {
             for dark in [true, false] {
                 let store = makeStore(needsPermission: name == "welcome")
                 prepare(store)
