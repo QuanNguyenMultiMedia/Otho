@@ -10,7 +10,10 @@ A free menu bar equalizer for Mac, with separate volume for each app.
 **[Download](https://github.com/QuanNguyenMultiMedia/Otho/releases/latest/download/Otho.zip)** for macOS 15 or later
 
 <p align="center">
-  <img src="art/panel.png" alt="The Otho panel in light and dark: an equalizer curve over the live spectrum, the output and headphone correction, the volume, and faders for FaceTime, Music and Safari" width="840">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="art/panel-dark.png">
+    <img src="art/panel.png" alt="The Otho panel: an equalizer curve over the live spectrum, the volume, faders for FaceTime, Music and Safari, and rows for headphones, personal curve and microphone" width="840">
+  </picture>
 </p>
 
 - 32 bands, per ear if you want
@@ -21,7 +24,7 @@ A free menu bar equalizer for Mac, with separate volume for each app.
 
 ## Install
 
-The app isn't notarized. Open it once, then click Open Anyway in System Settings, Privacy & Security. Allow it to record system audio; nothing is saved or sent.
+Unzip it, move Otho to Applications and open it. Allow it to record system audio; nothing is saved or sent.
 
 If the sound stops, open Otho again.
 
